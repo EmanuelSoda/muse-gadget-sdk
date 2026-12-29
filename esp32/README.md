@@ -227,7 +227,9 @@ On the Waveshare S3-175C and S3-18 (upright and upside down only), enable
 without video for **Display → Orientation**. Auto waits for half a second of stable tilt. Hold the screen
 upright and tap **Set upright** to calibrate. A fixed angle stops automatic
 rotation. The button hints follow the physical buttons. Lift to wake and
-face-down quiet remain separate settings.
+face-down quiet remain separate settings. On the 1.75C, **Upright** is the
+board held with both keys on the right, PWR above BOOT, and Auto reads that
+way up before any calibration.
 
 ## Wi-Fi setup from a phone
 
