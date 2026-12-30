@@ -148,6 +148,8 @@ void muse_charm_clip_set(charm_clip_kind_t kind, const charm_clip_t *clip);   /*
  * around the character, drawn as large as a clip whatever its size. rev changes with the picture. The pixels are
  * read by the next muse_charm_live_tick only; NULL: the still. */
 void muse_charm_stream_set(const uint16_t *px, int w, int h, uint32_t rev);
+/* The decoder plays the reaction under way: no drawing in its place. */
+void muse_charm_stream_reacts(void);
 #define CHARM_CLIP_PX 400   /* an animation's size on the panel, at rest */
 
 /* Where the character stands. */

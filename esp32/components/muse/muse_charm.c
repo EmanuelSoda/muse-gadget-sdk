@@ -15,6 +15,7 @@
  */
 
 #include "muse_charm.h"
+#include "muse_letters.h"
 
 #if MUSE_HOME_UI && (MUSE_TYPE_ALL || CONFIG_MUSE_UI_CHARM)
 
@@ -460,7 +461,7 @@ void muse_charm_turn_build(lv_obj_t *face)
     int icon = lv_image_get_src(s_mic) ? muse_icon(MUSE_ICON_MIC, MIC_ICON)->header.w : MIC_ICON;
     lv_obj_set_pos(s_mic, MID + px(WAVE_R, MIC_A) - icon / 2, MID + py(WAVE_R, MIC_A) - icon / 2);
     s_tag_font = muse_font_tag_18;
-    s_tag_font.fallback = type->value;
+    s_tag_font.fallback = muse_letters(type->value);
     s_pill = lv_obj_create(s_turn);
     lv_obj_remove_style_all(s_pill);
     lv_obj_set_size(s_pill, LV_SIZE_CONTENT, 30);
@@ -782,6 +783,7 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
 
 #define LIVE_MS   66    /* the still's poses come this often, at most */
 #define STREAM_MS 350   /* a decoder with no new picture this long has stopped */
+#define STREAM_GONE_MS 1000   /* ...and this long, from one animation to the next too, isn't playing any */
 #define FADE_MS   240   /* one animation into the next */
 
 static uint16_t *s_live, *s_from;     /* drawn; what the fade started from */
@@ -794,6 +796,8 @@ static lv_area_t s_drawn;             /* the box the last pose filled */
 static charm_clip_kind_t s_clip = CHARM_CLIPS;   /* playing; CHARM_CLIPS: the still */
 static uint32_t s_clip_at;
 static int s_clip_i;
+static uint32_t s_stream_at;      /* its last new picture */
+static uint32_t s_stream_react;   /* when the reaction began that the decoder has an animation for */
 static struct { const uint16_t *px; int w, h; uint32_t rev; } s_stream;   /* a decoder's picture, for one tick */
 
 void muse_charm_accent_set(uint32_t rgb)
@@ -955,8 +959,17 @@ charm_react_t muse_charm_reacting(uint32_t *ms)
     return s_react;
 }
 
+void muse_charm_stream_reacts(void)
+{
+    s_stream_react = s_react_at;
+}
+
 bool muse_charm_reaction_clip(void)
 {
+    /* Asked between the decoder's ticks too, when s_stream is empty. One that has stopped shows nothing. */
+    if (s_react != CHARM_CALM && s_stream_react == s_react_at && lv_tick_elaps(s_stream_at) < STREAM_GONE_MS) {
+        return true;
+    }
     charm_clip_kind_t k = react_clip(s_react);
     return k != CHARM_CLIPS && s_clips[k].px;
 }
@@ -1106,12 +1119,12 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
     const uint16_t *frame = s_stream.px ? s_stream.px : clip_now(mode, now);
     /* The decoder rests while there's voice to hear or play, and stops when memory is short: its last picture then
      * moves as the still does. */
-    static uint32_t stream_rev, stream_at;
+    static uint32_t stream_rev;
     if (s_stream.rev != stream_rev) {
         stream_rev = s_stream.rev;
-        stream_at = now;
+        s_stream_at = now;
     }
-    bool rests = s_stream.px && (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING || now - stream_at > STREAM_MS);
+    bool rests = s_stream.px && (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING || now - s_stream_at > STREAM_MS);
     charm_react_t react = muse_charm_reacting(NULL);
     if (react == CHARM_NAPPING) {
         frame = NULL;

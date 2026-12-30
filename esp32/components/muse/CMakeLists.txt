@@ -142,7 +142,12 @@ if(CONFIG_MUSE_ENABLED)
     if(CONFIG_MUSE_LATIN_FONT)
         list(APPEND srcs "fonts/muse_font_latin_16.c")   # captions with accented letters
     endif()
-    if(CONFIG_MUSE_EMOJI)
+    if(CONFIG_MUSE_CHARM_LETTERS)
+        # the charm's own accented letters and emoji (muse_letters.h)
+        list(APPEND srcs "muse_letters.c" "fonts/charm/muse_font_emoji_24.c"
+                         "fonts/charm/muse_font_accents_16.c" "fonts/charm/muse_font_accents_20.c"
+                         "fonts/charm/muse_font_accents_28.c" "fonts/charm/muse_font_accents_39.c")
+    elseif(CONFIG_MUSE_EMOJI)
         list(APPEND srcs "fonts/muse_font_emoji_16.c")   # captions' emoji
     endif()
     if(CONFIG_MUSE_UI_LANG_VI)

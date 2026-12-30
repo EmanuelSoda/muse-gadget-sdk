@@ -540,6 +540,15 @@ bool muse_voice_ptt_enabled(void)
 #endif
 }
 
+bool muse_voice_can_call(void)
+{
+#if CONFIG_MUSE_REALTIME_VOICE
+    return muse_voice_call_ready();
+#else
+    return false;
+#endif
+}
+
 void muse_voice_shutdown(int wait_ms)
 {
     /* Input-task callers publish only this signal. The voice task owns the
@@ -651,6 +660,11 @@ typedef struct {
 #endif
 } pre_chunk_t;
 
+#if CONFIG_MUSE_UI_CHARM
+#define CAPTION_IN_CALL "In a call, tap to end it"   /* a tap brings End call */
+#else
+#define CAPTION_IN_CALL "In a call, press to hang up"
+#endif
 static pre_chunk_t *s_pre;   /* PRE_CAP_CHUNKS, a ring */
 static size_t s_pre_next, s_pre_fill;
 #if MUSE_LOW_MEM
@@ -2538,7 +2552,7 @@ static void run_call(bool ptt, size_t waking_chunks)
             switch (ev) {
             case MUSE_VOICE_CALL_EV_READY:
                 c.live = true;
-                muse_state_set_caption(ptt ? "Hold yellow to talk" : "In a call, press to hang up");
+                muse_state_set_caption(ptt ? "Hold yellow to talk" : CAPTION_IN_CALL);
                 break;
             case MUSE_VOICE_CALL_EV_HEARD:
                 /* (A reply turn goes on: in half duplex the mic was shut, so
@@ -2676,7 +2690,7 @@ static void run_call(bool ptt, size_t waking_chunks)
             muse_vc_gate_flush(&c.gate, now);
             muse_vc_talk_barge(&c.talk, now);   /* the caller talked over the reply: in full through its tail */
             if (!ptt && c.live && !c.hung_up && !c.server_hold) {
-                muse_state_set_caption("In a call, press to hang up");   /* the reply talked over goes too */
+                muse_state_set_caption(CAPTION_IN_CALL);   /* the reply talked over goes too */
             }
         }
         /* Full duplex: a muted speaker leaves no echo to converge on, so it holds the mic shut for none (half duplex
@@ -3781,10 +3795,15 @@ static void voice_task(void *arg)
                     pre_reset();
                 } else {
                     if (wake_call_off(&ev)) ESP_LOGI(TAG, "a call the wake word asked for: dropped (listening turned off)");
+                    /* A phone's call just ended. */
+                    bool soon = ev.epoch == muse_input_call_epoch() && !muse_call_active() && call_on_at(ev.at_us);
+                    const char *why = soon ? "Try again in a moment" : "";
                     if (s_call_wifi_asked) {
                         /* dropped while it waited (locked, a phone's call, a stale epoch, a wake's listening turned
                          * off): not connecting */
-                        go_idle("");
+                        go_idle(why);
+                    } else if (soon) {
+                        muse_state_set_caption("%s", why);
                     }
                 }
                 s_call_wifi_asked = false;   /* started, or dropped */
@@ -3867,7 +3886,7 @@ static void voice_task(void *arg)
                      * happy bounce, no hint. */
                     muse_state_make_happy();
                     go_idle("");
-#if CONFIG_MUSE_REALTIME_VOICE && !CONFIG_MUSE_BOARD_M5STACK_STOPWATCH_FAMILY
+#if CONFIG_MUSE_REALTIME_VOICE && !CONFIG_MUSE_BOARD_M5STACK_STOPWATCH_FAMILY && !CONFIG_MUSE_UI_CHARM
                 /* Other boards retain tap-to-call beside holding for a note,
                  * for a press still of this input epoch (#311), over Wi-Fi. */
                 } else if (wifi_route && s_press_input_epoch == muse_input_call_epoch() &&
@@ -4009,7 +4028,7 @@ static void voice_task(void *arg)
                 go_idle("Microphone error, try again");   /* never a tap (#311) */
                 continue;
             }
-#if CONFIG_MUSE_REALTIME_VOICE && !CONFIG_MUSE_BOARD_M5STACK_STOPWATCH_FAMILY
+#if CONFIG_MUSE_REALTIME_VOICE && !CONFIG_MUSE_BOARD_M5STACK_STOPWATCH_FAMILY && !CONFIG_MUSE_UI_CHARM
             /* Other boards retain tap-to-call beside holding for a note, for
              * a press still of this input epoch (#311). */
             if (s_press_input_epoch == muse_input_call_epoch() && muse_voice_call_ready()) {

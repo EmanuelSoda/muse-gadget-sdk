@@ -21,9 +21,7 @@
 #include "muse_charm.h"
 #include "muse_call_at.h"
 #include "sdkconfig.h"
-#if CONFIG_MUSE_SOUND_PLAY
 #include "muse_voice.h"
-#endif
 #include "muse_subs.h"
 
 #include <stdatomic.h>
@@ -331,6 +329,11 @@ static void start_call(const char *why, const char *by, const char *detail)
         muse_state_set_caption("Stop the screen stream first");
         return;
     }
+    if (muse_voice_in_call()) {
+        ESP_LOGW(TAG, "live call refused: in a call over Wi-Fi");
+        muse_state_set_caption("Already in a call");
+        return;
+    }
     muse_call_timers_asked(&s_timers, now_us());
     s_tap_us = now_us();
     /* Who started it, for the call timeline's summary (mg.lct by=): menu, console, key, or the touch
@@ -470,6 +473,12 @@ void muse_call_client_state(uint8_t state)
     client_state(state, mg_ble_live_call_unproven());
 }
 
+/* The gadget can't take a phone's call now. */
+static bool busy(void)
+{
+    return ui_stream_on() || muse_voice_in_call();
+}
+
 static void client_state(uint8_t state, bool unproven)
 {
     bool starts = state == mg_live_call_state_connecting || state == mg_live_call_state_live;
@@ -513,9 +522,9 @@ static void client_state(uint8_t state, bool unproven)
     }
     switch (state) {
     case mg_live_call_state_connecting:
-        if (ui_stream_on()) {
+        if (busy()) {
             /* The phone started one anyway: ask it to end it (busy). */
-            ESP_LOGW(TAG, "live call refused: a UI stream is on");
+            ESP_LOGW(TAG, "live call refused: a UI stream or a call over Wi-Fi is on");
             mg_ble_live_call(false);
             break;
         }
@@ -524,8 +533,8 @@ static void client_state(uint8_t state, bool unproven)
         set_phase(MUSE_CALL_CONNECTING);
         break;
     case mg_live_call_state_live:
-        if (call_phase() == MUSE_CALL_NONE && ui_stream_on()) {
-            ESP_LOGW(TAG, "live call refused: a UI stream is on");
+        if (call_phase() == MUSE_CALL_NONE && busy()) {
+            ESP_LOGW(TAG, "live call refused: a UI stream or a call over Wi-Fi is on");
             mg_ble_live_call(false);
             break;
         }

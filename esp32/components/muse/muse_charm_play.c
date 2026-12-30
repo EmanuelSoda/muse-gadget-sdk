@@ -284,7 +284,9 @@ static void act(int what)
         break;
     case 1:
         muse_care_play(&s_care);
-        muse_charm_react(CHARM_PLAYING, 0);
+        if (muse_charm_reacting(NULL) != CHARM_PLAYING) {   /* the game under way goes on */
+            muse_charm_react(CHARM_PLAYING, 0);
+        }
         break;
     default:
         s_care.known = true;

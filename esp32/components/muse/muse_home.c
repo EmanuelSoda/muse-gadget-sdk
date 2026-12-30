@@ -15,6 +15,7 @@
  */
 
 #include "muse_home.h"
+#include "muse_letters.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -32,6 +33,7 @@
 #include "muse_ble.h"
 #include "muse_board.h"
 #include "muse_charm.h"
+#include "muse_chat.h"
 #include "muse_clock.h"
 #include "muse_icons.h"
 #include "muse_input.h"
@@ -523,6 +525,9 @@ static bool call_controls_take(void)
 
 static bool screen_talks(void)
 {
+    if (muse_charm_on() && muse_voice_in_call()) {
+        return false;   /* the mic is the call's; a talk press would hang up */
+    }
     return s_talks && (!muse_input_talk_choice() || muse_settings_talk_mode() != MUSE_TALK_BUTTON);
 }
 
@@ -533,8 +538,17 @@ static bool screen_talks(void)
  * a call or a setup prompt a tap does what that screen does (their own
  * screens take it; a turn on the home ignores it).
  */
+void muse_home_open_controls(void)
+{
+    s_open_at = lv_tick_get();
+}
+
 static void happy_tap(void)
 {
+    if (muse_charm_on() && muse_voice_in_call()) {
+        muse_home_open_controls();   /* End call among them */
+        return;
+    }
     if (muse_state_mode(NULL) != MUSE_MODE_IDLE) {
         return;
     }
@@ -549,7 +563,7 @@ static void happy_tap(void)
  * controls come up. */
 static void charm_tap(lv_point_t p)
 {
-    bool idle = muse_state_mode(NULL) == MUSE_MODE_IDLE && s_token && !s_locked;
+    bool idle = muse_state_mode(NULL) == MUSE_MODE_IDLE && s_token && !s_locked && !muse_voice_in_call();
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
     idle = idle && !muse_call_active();
 #endif
@@ -847,9 +861,29 @@ static void on_speaker(lv_event_t *e)
 /* ---- Call: 600 ms long press with a filling ring ----------------- */
 
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+/* A call of the gadget's own, over Wi-Fi (CONFIG_MUSE_REALTIME_VOICE), on the charm home: Call starts one when Muse
+ * is in reach, and else asks the phone for one. */
+static bool own_call(void)
+{
+    return muse_charm_on() && muse_voice_in_call();
+}
+
+static bool call_on(void)
+{
+    return muse_call_active() || own_call();
+}
+
+/* Wi-Fi is up, but the last try at the Muse over it failed. */
+static bool muse_unreachable(void)
+{
+    muse_chat_status_t st;
+    muse_chat_status(&st);
+    return st.state == MUSE_CHAT_UNREACHABLE;
+}
+
 static bool call_ready(void)
 {
-    return muse_call_active() || muse_call_available();
+    return call_on() || muse_call_available() || (muse_charm_on() && muse_voice_can_call());
 }
 
 static void show_call(void)
@@ -857,8 +891,8 @@ static void show_call(void)
     bool ready = call_ready();
     bool pressed = s_call_press.down && !s_call_press.fired;
     if (muse_charm_on()) {
-        muse_charm_rim_set(s_call, muse_call_active() ? MUSE_ICON_CALL_END : MUSE_ICON_CALL,
-                           !ready ? CHARM_OFF : muse_call_active() ? CHARM_RED : CHARM_GREEN);
+        muse_charm_rim_set(s_call, call_on() ? MUSE_ICON_CALL_END : MUSE_ICON_CALL,
+                           !ready ? CHARM_OFF : call_on() ? CHARM_RED : CHARM_GREEN);
         return;
     }
     /* In a call it's End call: the red disc with call_end. */
@@ -918,6 +952,10 @@ static void on_call(lv_event_t *e)
             call_progress(-1);
             if (muse_call_active()) {
                 muse_call_end_touch("Call button", s_call_press.at.x, s_call_press.at.y, t);
+            } else if (own_call()) {
+                muse_input_end_call();
+            } else if (muse_charm_on() && muse_voice_can_call() && !(muse_call_available() && muse_unreachable())) {
+                muse_input_call();
             } else {
                 muse_call_start_touch("touch: the home Call button", s_call_press.at.x, s_call_press.at.y, t);
             }
@@ -987,13 +1025,13 @@ static void build_charm(const muse_home_geom_t *g)
 {
     const muse_type_t *type = muse_type(g->short_side);
     lv_obj_set_style_text_color(s_time, lv_color_hex(CHARM_TEXT), 0);
-    lv_obj_set_style_text_font(s_line, type->row, 0);
+    lv_obj_set_style_text_font(s_line, muse_letters(type->row), 0);
     lv_obj_set_style_text_color(s_line, lv_color_hex(CHARM_DIM), 0);
     lv_obj_set_width(s_line, 230);   /* between the controls */
     lv_obj_set_height(s_line, lv_font_get_line_height(type->row));
     lv_obj_align(s_line, LV_ALIGN_TOP_MID, 0, g->date_top - muse_type_ink_top(type->row, 'H'));
     s_title = lv_label_create(s_root);
-    lv_obj_set_style_text_font(s_title, type->conn, 0);
+    lv_obj_set_style_text_font(s_title, muse_letters(type->conn), 0);
     lv_obj_set_style_text_color(s_title, lv_color_hex(CHARM_TEXT), 0);
     lv_obj_set_style_text_align(s_title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(s_title, 196);
@@ -1381,7 +1419,7 @@ static void fit_label(lv_obj_t *l, const char *text, int caps_top)
 static void charm_text(const char *title, const char *line)
 {
     if (strcmp(lv_label_get_text(s_title), title) != 0) {
-        const lv_font_t *font = muse_type(s_g.short_side)->conn;
+        const lv_font_t *font = muse_letters(muse_type(s_g.short_side)->conn);
         lv_point_t sz;
         lv_text_get_size(&sz, title, font, 0, 0, 196, LV_TEXT_FLAG_NONE);
         int row = lv_font_get_line_height(font), room = (line[0] ? 2 : 3) * row;
@@ -1411,23 +1449,29 @@ static void charm_layout(void)
     if (pressed || (s_slider_box && !lv_obj_has_flag(s_slider_box, LV_OBJ_FLAG_HIDDEN))) {
         if (s_open) s_open_at = lv_tick_get();   /* in use */
     }
-    if (muse_state_mode(NULL) == MUSE_MODE_THINKING) {
+    bool call = muse_voice_in_call();
+    if (muse_state_mode(NULL) == MUSE_MODE_THINKING && !call) {
         s_open_at = lv_tick_get() - CHARM_OPEN_MS;   /* the character at work, alone */
     }
     s_open = !s_token || s_locked || lv_tick_elaps(s_open_at) < CHARM_OPEN_MS;
     bool care = muse_charm_care_on();
     bool title = lv_label_get_text(s_title)[0], controls = s_open && !s_locked && !care;
-    show(muse_charm_care_button(), controls && s_token && !s_listening);
+    show(muse_charm_care_button(), controls && s_token && !s_listening && !call);
     show(s_title, title && !s_listening);
     show(s_time, s_open && !title && !s_listening && !care);
     show(s_line, (s_open || title || care) && !s_listening);
     muse_power_t p = muse_state_power();
     show(s_top, !s_listening && !care && (s_open || (p.battery_pct >= 0 && p.battery_pct <= LOW_BATTERY_WARN)));
-    show(s_talk, controls);
+    show(s_talk, controls && !call);
     show(s_spk, controls);
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
     show(s_call, controls && !s_listening);
 #endif
+}
+
+bool muse_home_controls_open(void)
+{
+    return s_title && s_open;
 }
 
 bool muse_home_charm_top(void)
@@ -1500,7 +1544,8 @@ void muse_home_tick(const muse_home_state_t *st)
     bool no_sdk_token = !muse_link_sdk_token();
     /* Locked, no reply text on the screen; low battery and the
      * rest of the captions still show. */
-    if (s_caption[0] && lv_tick_diff(now, s_caption_at) < CAPTION_SHOW_MS && !(s_locked && s_caption_turn)) {
+    if (s_caption[0] && lv_tick_diff(now, s_caption_at) < CAPTION_SHOW_MS &&
+        !((s_locked || (muse_charm_on() && muse_voice_in_call())) && s_caption_turn)) {   /* in a call they have a page */
         line = s_caption;
         color = COLOR_TEXT;
         if (st->on_show) {

@@ -326,9 +326,17 @@ if(APPLE)
     target_link_options(muse_simulator PRIVATE "-Wl,-U,_muse_pixel_cell_rgb565")
 endif()
 
+# The charm home's accented letters and emoji (muse_letters.h). The other homes draw theirs, in the caption fonts,
+# only with MUSE_SIM_EMOJI.
+file(GLOB MUSE_CHARM_FONTS "${MUSE_COMPONENT_DIR}/fonts/charm/*.c")
+target_sources(muse_simulator PRIVATE ${MUSE_CHARM_FONTS}
+    "${MUSE_COMPONENT_DIR}/muse_letters.c"
+    "${MUSE_COMPONENT_DIR}/fonts/muse_font_latin_16.c"
+    "${MUSE_COMPONENT_DIR}/fonts/muse_font_emoji_16.c")
+target_compile_definitions(muse_simulator PRIVATE
+    CONFIG_MUSE_CHARM_LETTERS=1 CONFIG_MUSE_LATIN_FONT=1 CONFIG_MUSE_EMOJI=1)
 if(MUSE_SIM_EMOJI)
-    target_sources(muse_simulator PRIVATE "${MUSE_COMPONENT_DIR}/fonts/muse_font_emoji_16.c")
-    target_compile_definitions(muse_simulator PRIVATE CONFIG_MUSE_EMOJI=1)
+    target_compile_definitions(muse_simulator PRIVATE MUSE_SIM_EMOJI=1)
 endif()
 
 target_compile_options(muse_simulator PRIVATE -Wall -Wextra -Wpedantic)

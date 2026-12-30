@@ -348,7 +348,7 @@ static void run(void *arg) {
         const uint8_t *data;uint32_t size;
         if(frame==pack.clip[clip].frames) {
             /* No prediction across loop boundaries; every clip starts with an IDR. */
-            if(!pack.clip[clip].loop) {atomic_store(&s_once,-1);atomic_store(&s_want,MUSE_CLIP_IDLE);continue;}
+            if(!pack.clip[clip].loop || clip==atomic_load(&s_once)) {atomic_store(&s_once,-1);atomic_store(&s_want,MUSE_CLIP_IDLE);continue;}
             muse_vdec_close(dec);dec=NULL;continue;
         }
         /* Call playback stretches the timeline to the paced rate instead of
@@ -439,12 +439,18 @@ static void run(void *arg) {
     if(!retained)publish(NULL);
     muse_vdec_close(dec);heap_caps_free(bytes);heap_caps_free(scratch);
     atomic_store(&s_held,0);
+    atomic_store(&s_once,-1);   /* not played later, unasked */
     atomic_store(&s_loaded,0);atomic_store(&s_allocated,0);atomic_store(&s_retry_after,retained && (idle_stop || yielded)?0:esp_timer_get_time()+(admission_failed?30000000:1000000));atomic_store(&s_running,false);
     vTaskDeleteWithCaps(NULL);
 }
 bool muse_avatar_motion_preview(unsigned clip) {
     if(clip>=MUSE_AVATAR_CLIPS || !(atomic_load(&s_coverage)&(1u<<clip)))return false;
     atomic_store(&s_preview,clip);atomic_store(&s_preview_until,esp_timer_get_time()+8000000);return true;
+}
+bool muse_avatar_motion_once(unsigned clip) {
+    if(clip>=MUSE_AVATAR_CLIPS || !atomic_load(&s_enabled) || muse_avatar_source()!=MUSE_AVATAR_PERSONAL ||
+       !(atomic_load(&s_coverage)&(1u<<clip)) || !atomic_load(&s_running) || atomic_load(&s_failed))return false;
+    atomic_store(&s_once,clip);return true;
 }
 void muse_avatar_motion_tick(const muse_pose_t *pose) {
     if(!atomic_load(&s_enabled) || muse_avatar_source()!=MUSE_AVATAR_PERSONAL) {atomic_store(&s_want,-1);return;}
@@ -455,7 +461,7 @@ void muse_avatar_motion_tick(const muse_pose_t *pose) {
 #if CONFIG_MUSE_UI_CHARM
     /* A tap: the character waves (its waking clip), once. */
     static bool tapped;
-    if(pose->happy>0.01f && !tapped && (coverage&(1u<<MUSE_CLIP_WAKING)))atomic_store(&s_once,MUSE_CLIP_WAKING);
+    if(pose->happy>0.01f && !tapped && atomic_load(&s_once)<0 && (coverage&(1u<<MUSE_CLIP_WAKING)))atomic_store(&s_once,MUSE_CLIP_WAKING);
     tapped=pose->happy>0.01f;
     if(pose->mode!=MUSE_MODE_IDLE)atomic_store(&s_once,-1);
     else if(atomic_load(&s_once)>=0)clip=atomic_load(&s_once);

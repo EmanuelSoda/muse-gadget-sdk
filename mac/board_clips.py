@@ -30,7 +30,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "esp32/tools/mus
 import avatar_clips  # noqa: E402
 
 PATHS = ("workspace/devices/charm/animations.mav", "workspace/devices/charm/animations-small.mav")
-KINDS = {"idle": "idle", "wave": "waking", "work": "working"}   # charm.py's names, and a pack's
+KINDS = {"idle": "idle", "wave": "waking", "work": "working", "play": "making_something",
+         "cheer": "milestone_level_up"}   # charm.py's names, and a pack's
 EDGE, FPS = 240, 12          # what the board decodes in time
 MAX_BYTES = 384 * 1024       # and has room for
 HEADER = 64
@@ -42,18 +43,22 @@ def picture_key(jpeg: bytes) -> bytes:
 
 
 def make(keys: list[bytes], videos: dict[str, bytes]) -> list[bytes]:
-    """The pack of these videos for each of those pictures, at the best quality that fits: without the working
-    animation, then without the waking one, rather than none. Takes a few seconds; ValueError when nothing fits."""
+    """The pack of these videos for each of those pictures, at the best quality that fits. Rather than
+    look rough, or none, it goes without some: the cheer, the game, the working animation, then the waking one. Takes a few seconds; ValueError when nothing fits."""
     import imageio_ffmpeg
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-    without = [set(), {"work"}, {"work", "wave"}]
-    sets = [{n: v for n, v in videos.items() if n not in out} for out in without if not out or out & set(videos)]
+    without = [set(), {"cheer"}, {"cheer", "play"}, {"cheer", "play", "work"}, {"cheer", "play", "work", "wave"}]
+    sets = []
+    for out in without:
+        some = {n: v for n, v in videos.items() if n not in out}
+        if some not in sets:
+            sets.append(some)
     with tempfile.TemporaryDirectory(prefix="muse-charm-") as folder:
         for name, video in videos.items():
             (Path(folder) / f"{name}.mp4").write_bytes(video)
         made = {}
         for some in sets:
-            for crf in (20, 23, 26, 29, 32):
+            for crf in (20, 23, 26) if {"play", "cheer"} & set(some) else (20, 23, 26, 29, 32):
                 for name in some:
                     if (name, crf) not in made:
                         made[name, crf] = avatar_clips.convert_clip(Path(folder) / f"{name}.mp4", ffmpeg, EDGE, FPS, crf)

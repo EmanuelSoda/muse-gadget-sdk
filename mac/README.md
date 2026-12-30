@@ -83,6 +83,15 @@ makes small copies of the animations and saves them among your own Muse's files
 (two files in `workspace/devices/charm/`, at most 384 KB each). The board fetches them
 from there. They stay in your own Muse's files, and a new look replaces them.
 
+To see it as that board shows it, before you have one, add `--as-device`: animations
+of 240 px at 12 pictures a second, none while Muse speaks, and no typing. Talk,
+spoken replies and calls work alike on both. It doesn't imitate the board's own
+speed, memory or sound.
+
+```sh
+muse-gadget-sdk/mac/run.sh --as-device
+```
+
 Messages go to your main Muse chat. Muse gets no commands on the Mac: this
 gadget registers only its usage guide, so Muse can't run anything or read files
 here.

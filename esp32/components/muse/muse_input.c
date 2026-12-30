@@ -4142,6 +4142,12 @@ bool muse_input_call(void)
     return ask_call(false, 0);
 }
 
+void muse_input_end_call(void)
+{
+    muse_state_poke();
+    post(MUSE_PTT_END_CALL, false);
+}
+
 #if CONFIG_MUSE_WAKEWORD_ENABLE
 bool muse_input_call_wake(uint32_t disables)
 {
