@@ -109,6 +109,7 @@ class MacBleServer:
         self._ready = threading.Event()
         self._done = threading.Event()
         self._error = ""
+        self._phone = False
 
     def open(self) -> None:
         self._end_earlier()
@@ -140,8 +141,13 @@ class MacBleServer:
             elif word == "mtu":
                 self._mtu = int(rest)
             elif word == "rx":
+                if not self._phone:
+                    self._phone = True
+                    print("Your phone is connected. Follow what the Muse app asks.", flush=True)
                 self._on_write(bytes.fromhex(rest))
             elif word == "gone":
+                self._phone = False
+                print("Your phone disconnected.", flush=True)
                 self._on_disconnect()
             elif word == "error":
                 self._error = rest
@@ -547,6 +553,14 @@ def main() -> int:
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.ERROR, format="%(name)s: %(message)s")
+    config._make_dir(config.state_dir())
+    # Each step, for when one hangs; the client logs no tokens and nothing said.
+    steps = logging.FileHandler(config.state_dir() / "charm.log", mode="w")
+    steps.setFormatter(logging.Formatter("%(asctime)s %(name)s: %(message)s"))
+    for handler in logging.getLogger().handlers:
+        handler.setLevel(logging.getLogger().level)
+    logging.getLogger().setLevel(logging.INFO)
+    logging.getLogger().addHandler(steps)
     if args.forget:
         config.forget_owner()
         (config.state_dir() / config.SDK_TOKEN_FILE).unlink(missing_ok=True)
