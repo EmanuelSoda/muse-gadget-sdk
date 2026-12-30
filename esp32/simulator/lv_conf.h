@@ -34,8 +34,15 @@
 /* Two draw units match the SenseCAP Watcher profile. Use POSIX primitives
  * to keep the draw workers independent of SDL video shutdown. Both supported
  * desktop hosts provide pthreads. */
+#if defined(__aarch64__) || defined(__arm64__)
+/* LVGL's dispatch() hands a worker its task with plain stores. An ARM core may let the worker see the task before its
+ * IN_PROGRESS state, which then lands over the worker's FINISHED: the refresh waits for ever and the window freezes. */
+#define LV_USE_OS LV_OS_NONE
+#define LV_DRAW_SW_DRAW_UNIT_CNT 1
+#else
 #define LV_USE_OS LV_OS_PTHREAD
 #define LV_DRAW_SW_DRAW_UNIT_CNT 2
+#endif
 #define LV_DRAW_SW_COMPLEX 1
 /* The firmware's colour formats (devices/sdkconfig.muse), so a screen that
  * needs another one shows up here too. */
