@@ -1,0 +1,247 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The Mac charm against a fake Muse VM, with the real window where the simulator is built."""
+
+import asyncio
+import io
+import json
+import math
+import struct
+import sys
+import wave
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(REPO / "mac"), str(REPO / "linux/src"), str(REPO / "linux/tests")]
+
+import charm  # noqa: E402
+from musegadget import identity  # noqa: E402
+from musegadget.link_client import LinkSession  # noqa: E402
+from musegadget.noise import ApplicationResponse, BodyChunk, ServiceFrame, ServiceType  # noqa: E402
+from test_link_client import FakeVm, Pipe  # noqa: E402
+from test_send_and_wait import ANSWER  # noqa: E402
+
+SIMULATOR = REPO / "esp32/simulator/build/muse_simulator"
+IDENTITY = {"ok": True, "result": {"name": "Juniper", "avatar": {
+    "image": {"dark": "/api/gadget/avatar?v=1", "light": "/api/gadget/avatar?v=2"},
+    "still_renditions": {"sizes": [256, 512, 1024], "formats": ["jpeg", "webp"]}}}}
+
+
+def tone(seconds=0.4, rate=16000) -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", int(9000 * math.sin(i / 6))) for i in range(int(seconds * rate))))
+    return out.getvalue()
+
+
+def picture() -> bytes:
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (512, 512), (200, 60, 60)).save(out, format="JPEG")
+    return out.getvalue()
+
+
+def answer(text):
+    """The events Muse sends for one answered message, as linux/tests/test_send_and_wait.py has them."""
+    events = json.loads(json.dumps(ANSWER))
+    for event in events:
+        payload = event["payload"]
+        if event["event"] == "delta.text_append":
+            payload["text"] = text if payload["text"] == "Four" else ""
+        payload.update({"display_text": text} if "display_text" in payload else {})
+    return events
+
+
+class Screen:
+    """A window that only remembers what it was told."""
+
+    def __init__(self, folder):
+        self.folder, self.told = folder, []
+
+    def set(self, **settings):
+        self.told += settings.items()
+
+
+class Muse(FakeVm):
+    """A VM that answers the charm: the picture, one question, and its speech."""
+
+    def __init__(self, ws, answer="Hello there. The sky is clear."):
+        super().__init__(ws)
+        self.answer, self.asked, self.paths, self.registered = answer, [], [], None
+
+    async def reply(self, stream, body=b"", status=200, end=True):
+        await self.send_frame(ServiceFrame.response(stream, ApplicationResponse(
+            status=status, body=body, end_body=end)))
+
+    async def serve(self):
+        await self.handshake()
+        chat, bodies = None, {}
+        while True:
+            service, frame = await self.next_request()
+            if frame.kind == "body_chunk" and frame.stream_id == self.stream_id:
+                for message in self.messages.feed(frame.value.data):
+                    if message.get("method") == "link.register":
+                        self.registered = message["params"]
+                        await self.send_message({"type": "res", "id": message["id"], "ok": True})
+                continue
+            if frame.kind == "body_chunk":
+                bodies[frame.stream_id] += frame.value.data
+                if not frame.value.end_body:
+                    continue
+                path, body = "/chat/stream", bodies.pop(frame.stream_id)
+            elif frame.kind == "request":
+                path, body = frame.value.path, frame.value.body or b""
+                self.paths.append((service, path))
+                if path == "/chat/stream" and not frame.value.end_body:
+                    bodies[frame.stream_id] = bytearray(body)
+                    continue
+            else:
+                continue
+            if path == "/api/gadget/me":
+                await self.answer_me(frame)
+            elif path == "/api/gadget/identity":
+                await self.reply(frame.stream_id, json.dumps(IDENTITY).encode())
+            elif path.startswith("/api/gadget/avatar"):
+                await self.reply(frame.stream_id, picture())
+            elif path == "/chat/subscribe":
+                chat = frame.stream_id
+                await self.reply(chat, end=False)
+            elif path == "/chat/stream":
+                self.asked.append(json.loads(bytes(body)))
+                await self.reply(frame.stream_id, json.dumps(
+                    {"ok": True, "message_id": "u1", "session_id": "main"}).encode())
+                for event in answer(self.answer):
+                    await self.send_frame(ServiceFrame.body_chunk(chat, BodyChunk(
+                        data=json.dumps(event).encode() + b"\n")))
+            elif "/voice/tts-stream" in path:
+                await self.reply(frame.stream_id, tone())
+            else:   # the control stream
+                self.stream_id = frame.stream_id
+                await self.reply(frame.stream_id, end=False)
+
+
+def make(window, tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSEGADGET_STATE_DIR", str(tmp_path / "state"))
+    gadget = charm.Charm(identity=identity.load_or_create(), executor=charm.NoCommands(), guide=charm.GUIDE,
+                         display_name="Charm preview", model_id="charm-preview", model_name="Charm preview (Mac)")
+    gadget.window = window
+    to_device, to_vm = asyncio.Queue(), asyncio.Queue()
+
+    async def connect(url, headers):
+        return Pipe(to_device, to_vm)
+
+    session = LinkSession(noise_host="gw.example", vm_id="vm", vm_auth_token="tok", device=gadget.describe(),
+                          run_command=gadget.run_command, connect=connect)
+    gadget._current = session
+    return gadget, session, Muse(Pipe(to_vm, to_device))
+
+
+async def until(true, seconds=15):
+    for _ in range(int(seconds / 0.02)):
+        if true():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("it never happened")
+
+
+@pytest.fixture(autouse=True)
+def quiet_player(monkeypatch):
+    """No sound from a test: afplay becomes a program that ends at once."""
+    real = asyncio.create_subprocess_exec
+
+    async def run(program, *args, **options):
+        return await real("/usr/bin/true" if program == "/usr/bin/afplay" else program, *args, **options)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", run)
+
+
+def test_a_question_is_answered_with_the_muses_picture_voice_and_words(tmp_path, monkeypatch):
+    async def scenario():
+        window = Screen(tmp_path)
+        gadget, session, muse = make(window, tmp_path, monkeypatch)
+        stop = asyncio.Event()
+        vm = asyncio.ensure_future(muse.serve())
+        served = asyncio.ensure_future(gadget.serve(session, {}, stop))
+        await until(lambda: ("avatar_face", tmp_path / "muse.ppm") in window.told)
+        assert (ServiceType.SERVICE_GADGET, "/api/gadget/avatar?v=1&size=512&format=jpeg") in muse.paths
+        assert (tmp_path / "muse.ppm").read_bytes().startswith(b"P6\n466 466\n")
+        assert set(muse.registered["commands_v2"]) == {"device.guide"}
+
+        wav = tone(3)   # more than one request frame
+        gadget.ask(lambda s: s.send_voice(wav, output_modality=gadget._modality(), device="mcu-wearable"))
+        await until(lambda: window.told[-1] == ("face", "idle") and ("face", "speaking") in window.told)
+        assert muse.asked[0]["items"][0]["mime_type"] == "audio/wav"
+        assert muse.asked[0]["output_modality"] == "voice"
+        shown = [v for k, v in window.told if k == "caption" and v]
+        assert " ".join(shown) == muse.answer
+        stop.set()
+        await served
+        vm.cancel()
+        assert ("ready", False) in window.told
+    asyncio.run(asyncio.wait_for(scenario(), 40))
+
+
+def test_muse_can_run_nothing():
+    assert charm.NoCommands().run("system.run", {"command": "id"})["ok"] is False
+
+
+@pytest.mark.parametrize("url", ["https://elsewhere.example/a.png", "//elsewhere.example/a", "/api/other/a", 5])
+def test_a_picture_off_the_gadget_api_is_refused(url):
+    assert charm.picture_path({"ok": True, "result": {"avatar": {"image": {"dark": url}}}}) is None
+
+
+def test_pages_keep_every_word_and_fit():
+    text = "One short sentence. " + "word " * 60 + "End."
+    cut = charm.pages(text)
+    assert " ".join(cut) == " ".join(text.split())
+    assert max(map(len, cut)) <= charm.PAGE_CHARS
+
+
+@pytest.mark.skipif(not SIMULATOR.exists(), reason="the simulator isn't built")
+def test_the_real_window_records_a_held_talk(tmp_path):
+    async def scenario():
+        window = charm.Window([str(SIMULATOR)], tmp_path,
+                              {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"})
+        await window.open()
+        heard = []
+
+        async def listen():
+            async for event in window.events():
+                heard.append(event)
+        listener = asyncio.ensure_future(listen())
+        talk = "233,360"   # the character: a hold anywhere on the home talks
+        window.set(clock="10:09", battery=80, wifi="connected", ble="connected", paired=True, link="online")
+        await asyncio.sleep(1)
+        window.set(stroke=talk)
+        await asyncio.sleep(0.6)
+        window.set(stroke="up")
+        await asyncio.sleep(0.6)
+        assert not heard, "Talk did something before the charm was connected"
+        window.set(ready=True)
+        window.set(stroke=talk)
+        await until(lambda: ("talk", "1") in heard)
+        await asyncio.sleep(0.8)
+        window.set(stroke="up")
+        await until(lambda: any(name == "voice" for name, _ in heard))
+        path, _, loudest = heard[-1][1].rpartition(" ")
+        with wave.open(path) as w:
+            assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (16000, 1, 2)
+            assert w.getnframes() > 4800
+        assert int(loudest) < 40   # the dummy microphone's silence
+        await window.close()
+        await listener
+    asyncio.run(asyncio.wait_for(scenario(), 40))

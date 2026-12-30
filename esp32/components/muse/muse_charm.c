@@ -617,6 +617,129 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
     }
 }
 
+/* ---- the character, moving ----------------------------------------------- */
+
+/* One still picture, alive: each frame draws it again bent and stretched from
+ * its foot, so it breathes, leans, sways and bobs with the voice. The feet stay
+ * put. A bend moves whole rows sideways, more the higher they are. */
+
+#define LIVE_MS   66    /* a pose this often, at most */
+#define LIVE_SIDE 26    /* room for the sway beside the character */
+#define LIVE_UP   22    /* ...and for a stretch above it */
+#define LIVE_X0   ((PANEL - CHARM_FACE_W) / 2 - LIVE_SIDE)
+#define LIVE_X1   (PANEL - LIVE_X0)
+#define LIVE_Y0   (CHARM_FACE_TOP - LIVE_UP)
+
+static uint16_t *s_live;
+static uint32_t s_live_at;
+static float s_lean, s_tall;          /* eased towards the mode's */
+static int s_live_key;                /* the pose drawn */
+
+uint16_t *muse_charm_live(const uint16_t *rest)
+{
+    if (!s_live) {
+        s_live = heap_caps_malloc(PANEL * PANEL * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+        if (!s_live) {
+            return NULL;   /* the picture stays still */
+        }
+    }
+    memcpy(s_live, rest, PANEL * PANEL * sizeof(uint16_t));
+    s_live_key = 0;
+    return s_live;
+}
+
+/* Both halves of an RGB565 mix in one multiply; w of 32. */
+static inline uint32_t spread(uint16_t v) { return (v | (uint32_t)v << 16) & 0x07e0f81f; }
+static inline uint32_t mix(uint32_t a, uint32_t b, uint32_t w)
+{
+    return (a + ((b - a) * w >> 5)) & 0x07e0f81f;
+}
+
+/* rest drawn again from LIVE_Y0 to `bottom`: its top `lean` px to the side, `tall` times as high, a little
+ * thinner for being taller. */
+static void bend(const uint16_t *rest, float lean, float tall, int bottom)
+{
+    float wide = 1 - (tall - 1) * 0.5f;
+    int32_t step = (int32_t)(65536 / wide);
+    for (int y = LIVE_Y0; y < bottom; y++) {
+        uint16_t *out = s_live + y * PANEL;
+        float sy = PANEL - 1 - (PANEL - 1 - y) / tall;
+        int y0 = (int)floorf(sy);
+        uint32_t fy = (uint32_t)((sy - y0) * 32);
+        const uint16_t *a = rest + y0 * PANEL, *b = y0 + 1 < PANEL ? a + PANEL : a;
+        float up = (float)(PANEL - 1 - y) / (PANEL - 1 - CHARM_FACE_TOP);
+        int32_t sx = (int32_t)((MID + (LIVE_X0 - MID - lean * up * up) / wide) * 65536);
+        for (int x = LIVE_X0; x < LIVE_X1; x++, sx += step) {
+            int x0 = sx >> 16;
+            uint32_t fx = (uint32_t)(sx >> 11) & 31;
+            if (!(a[x0] | a[x0 + 1] | b[x0] | b[x0 + 1])) {
+                out[x] = 0;
+                continue;
+            }
+            uint32_t v = mix(mix(spread(a[x0]), spread(a[x0 + 1]), fx), mix(spread(b[x0]), spread(b[x0 + 1]), fx), fy);
+            out[x] = (uint16_t)(v | v >> 16);
+        }
+    }
+}
+
+static float wave(uint32_t now, uint32_t period_ms)
+{
+    return sinf((float)(now % period_ms) / period_ms * 2 * (float)M_PI);
+}
+
+void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, float level, float happy)
+{
+    uint32_t now = lv_tick_get();
+    if (!s_live || now - s_live_at < LIVE_MS) {
+        return;
+    }
+    s_live_at = now;
+    level = level < 0 ? 0 : level > 1 ? 1 : level;
+    float lean = 0, tall = 1 + 0.012f * wave(now, 3800);   /* breathing */
+    float ease = 0.25f;
+    switch (mode) {
+    case MUSE_MODE_LISTENING:   /* leans in, head to one side, up a little with the voice */
+        lean = 13 + 2 * wave(now, 2900);
+        tall += 0.03f + 0.03f * level;
+        break;
+    case MUSE_MODE_THINKING:    /* rocks from side to side */
+        lean = 14 * wave(now, 2600);
+        break;
+    case MUSE_MODE_SPEAKING:    /* bobs with its voice */
+        lean = 7 * wave(now, 1700);
+        tall += 0.075f * level - 0.02f + 0.012f * wave(now, 700);
+        ease = 0.5f;
+        break;
+    default: {
+        /* Mostly still; now and then a look to one side, then the other. */
+        uint32_t t = now % 11000;
+        lean = 3 * wave(now, 7300);
+        if (t < 1500) lean += 11;
+        else if (t >= 5500 && t < 6700) lean -= 11;
+        break;
+    }
+    }
+    if (happy > 0) {   /* tapped: a wiggle */
+        lean = lean * (1 - happy) + 15 * happy * wave(now, 420);
+        tall += 0.045f * happy * fabsf(wave(now, 420));
+        ease = 0.7f;
+    }
+    s_lean += (lean - s_lean) * ease;
+    s_tall += ((tall - 1) - s_tall) * ease;
+    int key = ((int)lroundf(s_lean * 4) + 512) << 12 | ((int)lroundf(s_tall * 1000) + 1024);
+    if (key == s_live_key) {
+        return;
+    }
+    s_live_key = key;
+    lv_area_t c;
+    lv_obj_get_coords(img, &c);
+    int bottom = PANEL - c.y1;   /* sunk for a reply, its lower rows are off the panel */
+    bottom = bottom < LIVE_Y0 ? LIVE_Y0 : bottom > PANEL ? PANEL : bottom;
+    bend(rest, s_lean, 1 + s_tall, bottom);
+    lv_area_t box = { c.x1 + LIVE_X0, c.y1 + LIVE_Y0, c.x1 + LIVE_X1 - 1, c.y1 + bottom - 1 };
+    lv_obj_invalidate_area(img, &box);
+}
+
 /* ---- Settings > Character ------------------------------------------------ */
 
 #define THUMB      188   /* the picked one's picture, inside its ring */

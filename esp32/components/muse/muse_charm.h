@@ -100,6 +100,12 @@ bool muse_charm_listening(void);
  */
 void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h);
 
+/* The placed picture, moving (LVGL's task). muse_charm_live takes a copy to
+ * draw from, NULL without the memory; the tick bends it for the mode, the
+ * voice's level and a tap (happy, 0-1), redrawing only the character. */
+uint16_t *muse_charm_live(const uint16_t *rest);
+void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, float level, float happy);
+
 /* Settings > Character's two discs: the Muse's (its picture small, from the
  * last placed one shown, muse_charm_thumb_set) and the built-in one's. */
 void muse_charm_thumb_set(const uint16_t *face);
@@ -132,6 +138,11 @@ static inline bool muse_charm_listening(void) { return false; }
 static inline void muse_charm_place(uint16_t *s, uint8_t *m, uint16_t *d, int w, int h)
 {
     (void)s; (void)m; (void)d; (void)w; (void)h;
+}
+static inline uint16_t *muse_charm_live(const uint16_t *r) { (void)r; return NULL; }
+static inline void muse_charm_live_tick(lv_obj_t *i, const uint16_t *r, muse_mode_t m, float l, float h)
+{
+    (void)i; (void)r; (void)m; (void)l; (void)h;
 }
 static inline void muse_charm_thumb_set(const uint16_t *f) { (void)f; }
 static inline void muse_charm_thumb_forget(void) { }

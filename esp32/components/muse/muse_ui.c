@@ -3277,7 +3277,8 @@ static void face_bg_sync(void)
         s_face_bg_dsc.header.h = s_h;
         s_face_bg_dsc.header.stride = s_w * sizeof(uint16_t);
         s_face_bg_dsc.data_size = (size_t)s_w * s_h * sizeof(uint16_t);
-        s_face_bg_dsc.data = (const uint8_t *)next;
+        const uint16_t *live = muse_charm_on() ? muse_charm_live(next) : NULL;   /* drawn from here, moving */
+        s_face_bg_dsc.data = (const uint8_t *)(live ? live : next);
         lv_image_set_src(s_face_bg, NULL);
         lv_image_cache_drop(&s_face_bg_dsc);   /* the same descriptor, new pixels: nothing cached of the old */
         lv_image_set_src(s_face_bg, &s_face_bg_dsc);
@@ -4946,6 +4947,10 @@ static void charm_turn(muse_mode_t mode)
     muse_charm_turn_tick(other ? MUSE_MODE_IDLE : mode, s_level,
                          s_reply_lbl && !lv_obj_has_flag(s_reply_lbl, LV_OBJ_FLAG_HIDDEN), name);
     muse_home_set_listening(muse_charm_listening());
+    if (face_bg_up() && !muse_passcode_ui_covering()) {
+        bool waiting = mode == MUSE_MODE_SPEAKING && muse_voice_reply_waiting();   /* a reply to come isn't speech */
+        muse_charm_live_tick(s_face_bg, s_face_bg_buf, waiting ? MUSE_MODE_IDLE : mode, s_level, muse_state_happiness());
+    }
 }
 
 /* The meter stands in for the mic ring only while it's really on show: anything over the face, or the face slid

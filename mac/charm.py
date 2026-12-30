@@ -1,0 +1,549 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The charm on the Mac, connected to your own Muse.
+
+Pairs the Mac with the Muse app as a community gadget (the Linux client's own
+pairing, over CoreBluetooth), then opens the simulator's charm window as that
+gadget: hold Talk and your Muse hears it, answers in the window and aloud, and
+its own picture is the character. Text typed in the terminal is sent too.
+
+Muse gets no commands to run here: unlike the Linux client, this gadget only
+offers its usage guide, so Muse can't reach the Mac's files or shell.
+"""
+
+from __future__ import annotations
+
+import argparse
+import array
+import asyncio
+import contextlib
+import getpass
+import io
+import logging
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+import wave
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+STATE = Path.home() / "Library/Application Support/Muse Charm"
+os.environ.setdefault("MUSEGADGET_STATE_DIR", str(STATE))
+sys.path.insert(0, str(REPO / "linux/src"))
+
+from musegadget import config, identity, pair, tls  # noqa: E402
+from musegadget.ble_framing import CHUNK_STAGGER_S, MAX_PACKET_BYTES  # noqa: E402
+from musegadget.ble_setup import BluetoothUnavailable  # noqa: E402
+from musegadget.link_client import Outcome  # noqa: E402
+from musegadget.muse_turn import MuseTurn  # noqa: E402
+from musegadget.service import Service, send_and_wait  # noqa: E402
+
+log = logging.getLogger("charm")
+
+TOKEN_PAGE = "https://gadgets.muse.ai/settings/sdk-tokens"
+PANEL = 466
+ANSWER_WAIT_S = 180
+PAGE_CHARS = 72          # what the reply page shows at once
+READ_S_PER_CHAR = 0.06   # a page without speech stays this long
+TICK_S = 0.05
+MAX_PICTURE_BYTES = 8 * 1024 * 1024
+IDENTITY_PATH = "/api/gadget/identity"
+GUIDE = """# Charm preview
+
+A preview of a small round-screen charm, in a window on the owner's Mac. The owner holds Talk and speaks, or types;
+replies show a few words at a time and are read aloud. Keep replies short and plain: no lists, tables or links.
+It has no commands besides this guide.
+"""
+
+
+# ---- pairing ---------------------------------------------------------------
+
+
+class MacBleServer:
+    """ble_server.BleServer's interface, over the Charm Bluetooth helper.
+
+    LaunchServices opens the helper, so macOS asks about Bluetooth for the
+    helper itself: a terminal without its own Bluetooth entry would have the
+    helper killed. Two pipes carry its lines.
+    """
+
+    helper = HERE / "build/Charm Bluetooth.app"
+    OPEN_S = 60   # time to answer macOS's own Bluetooth question
+
+    def __init__(self, local_name, on_write, on_disconnect) -> None:
+        self._name, self._on_write, self._on_disconnect = local_name, on_write, on_disconnect
+        self._mtu = MAX_PACKET_BYTES + 3
+        self._proc = None
+        self._ready = threading.Event()
+        self._done = threading.Event()
+        self._error = ""
+
+    def open(self) -> None:
+        self._folder = tempfile.TemporaryDirectory()
+        to, back = (os.path.join(self._folder.name, name) for name in ("to", "back"))
+        os.mkfifo(to, 0o600)
+        os.mkfifo(back, 0o600)
+        # Both ways, so neither open waits for the helper to open its end.
+        self._out = os.fdopen(os.open(back, os.O_RDWR), "rb", buffering=0)
+        self._in = os.fdopen(os.open(to, os.O_RDWR), "wb", buffering=0)
+        self._proc = subprocess.Popen(["/usr/bin/open", "-W", "-n", "-g", "--stdin", to, "--stdout", back,
+                                       str(self.helper), "--args", self._name])
+        threading.Thread(target=self._read, name="ble", daemon=True).start()
+        threading.Thread(target=self._watch, name="ble-exit", daemon=True).start()
+        if not self._ready.wait(self.OPEN_S) or self._error:
+            self._close()
+            raise BluetoothUnavailable(self._error or "Bluetooth didn't start in time.")
+
+    def _read(self) -> None:
+        for line in io.TextIOWrapper(io.BufferedReader(self._out), errors="replace"):
+            word, _, rest = line.strip().partition(" ")
+            if word == "ready":
+                self._ready.set()
+            elif word == "mtu":
+                self._mtu = int(rest)
+            elif word == "rx":
+                self._on_write(bytes.fromhex(rest))
+            elif word == "gone":
+                self._on_disconnect()
+            elif word == "error":
+                self._error = rest
+                self._ready.set()
+                self._done.set()
+
+    def _watch(self) -> None:
+        self._proc.wait()
+        self._error = self._error or "The Bluetooth helper stopped."
+        self._ready.set()
+        self._done.set()
+
+    def run(self) -> None:
+        self._done.wait()
+        self._close()
+
+    def stop(self) -> None:
+        self._done.set()
+
+    def mtu(self) -> int:
+        return self._mtu
+
+    def send_packets(self, packets) -> None:
+        for i, packet in enumerate(packets):
+            if i:
+                time.sleep(CHUNK_STAGGER_S)
+            with contextlib.suppress(OSError, ValueError):   # the helper is gone: setup is ending
+                self._in.write(f"tx {packet.hex()}\n".encode())
+
+    def disconnect(self, delay: float) -> None:
+        """CoreBluetooth can't end a phone's connection; the app does, on the error it was told."""
+
+    def _close(self) -> None:
+        if self._proc and self._proc.poll() is None:
+            self._in.write(b"quit\n")
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self._proc.wait(5)
+
+
+def ensure_token() -> None:
+    try:
+        if config.sdk_token():
+            return
+    except ValueError:
+        print("The saved SDK token isn't valid.")
+    print(f"\nPairing needs an SDK token. Make one here, signed in to your Muse account:\n  {TOKEN_PAGE}\n"
+          "Paste it below. It isn't shown, and it stays on this Mac.")
+    while True:
+        token = getpass.getpass("SDK token: ").strip()
+        os.environ[config.SDK_TOKEN_ENV] = token
+        try:
+            valid = bool(config.sdk_token())
+        except ValueError:
+            valid = False
+        finally:
+            del os.environ[config.SDK_TOKEN_ENV]
+        if valid:
+            break
+        print("That isn't a whole token (it starts with mgst_). Copy it again.")
+    config._make_dir(config.state_dir())
+    path = config.state_dir() / config.SDK_TOKEN_FILE
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(token + "\n")
+
+
+def pair_if_needed() -> bool:
+    state, _ = config.pairing_state()
+    if state not in (config.GONE, config.REJECTED, config.INVALID):
+        return True
+    ensure_token()
+    sys.modules["musegadget.ble_server"] = types.SimpleNamespace(BleServer=MacBleServer)
+
+    def on_open(window) -> None:
+        print(f"""
+Pairing is open for {window.timeout_s // 60} minutes. In the Muse app on your phone:
+  1. Settings > Devices > Developer mode: turn on "Allow community devices".
+  2. Settings > Devices > + (Add Device), and choose {window.ble_name}
+     (it may show under this Mac's name).
+  3. Say yes to the community device warning, and pick the Wi-Fi network shown.
+""", flush=True)
+
+    result = pair.pair(on_open=on_open)
+    if result.outcome in (pair.PairOutcome.PAIRED, pair.PairOutcome.ALREADY_PAIRED):
+        print("Paired.")
+        return True
+    print("Not paired: " + (result.sdk_token_problem or "the time ran out, or setup was stopped."))
+    return False
+
+
+# ---- the window --------------------------------------------------------------
+
+
+class Window:
+    """The simulator, run as this gadget's screen (MUSE_SIM_BRIDGE in its main.c)."""
+
+    def __init__(self, command, folder: Path, env=None) -> None:
+        self.command, self.folder, self.env = command, folder, env or {}
+        self.proc = None
+
+    async def open(self) -> None:
+        env = {**os.environ, "MUSE_SIM_BOARD": "stopwatch", "MUSE_SIM_UI": "charm",
+               "MUSE_SIM_BRIDGE": str(self.folder), **self.env}
+        self.log = open(self.folder / "window.log", "wb")
+        self.proc = await asyncio.create_subprocess_exec(
+            *self.command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=self.log, env=env)
+
+    def set(self, **settings) -> None:
+        for key, value in settings.items():
+            if isinstance(value, bool):
+                value = str(value).lower()
+            line = f"{key}={' '.join(str(value).split())}\n"
+            if self.proc and self.proc.returncode is None and not self.proc.stdin.is_closing():
+                self.proc.stdin.write(line.encode()[:2000])
+
+    async def events(self):
+        while line := await self.proc.stdout.readline():
+            word, _, rest = line.decode(errors="replace").strip().partition(" ")
+            if word.startswith("@"):
+                yield word[1:], rest
+
+    async def close(self) -> None:
+        if self.proc and self.proc.returncode is None:
+            self.proc.terminate()
+            await self.proc.wait()
+
+
+# ---- the character -----------------------------------------------------------
+
+
+def picture_path(identity_reply: object) -> str | None:
+    """The Muse's own still from GET /api/gadget/identity, as face_identity_parse() and face_identity_url()
+    (esp32/main/mg_face_core.c) choose it. Only a path on the Gadget API is taken."""
+    reply = identity_reply if isinstance(identity_reply, dict) else {}
+    result = reply.get("result") if reply.get("ok") is True else None
+    avatar = result.get("avatar") if isinstance(result, dict) else None
+    image = avatar.get("image") if isinstance(avatar, dict) else None
+    if not isinstance(image, dict):
+        return None
+    for shade in ("dark", "light"):
+        url = image.get(shade)
+        if isinstance(url, str) and re.fullmatch(r"/api/gadget/[!-~]{1,370}", url):
+            break
+    else:
+        return None
+    stills = avatar.get("still_renditions")
+    stills = stills if isinstance(stills, dict) else {}
+    sizes = [n for n in stills.get("sizes") or [] if type(n) is int and 1 <= n <= 4096]
+    if sizes and "jpeg" in (stills.get("formats") or []):
+        size = min((n for n in sizes if n >= PANEL), default=max(sizes))
+        url += f"&size={size}&format=jpeg"
+    return url
+
+
+def write_face(picture: bytes, path: Path) -> None:
+    """The picture as the panel-sized file the window takes."""
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = 4096 * 4096
+    im = Image.open(io.BytesIO(picture)).convert("RGBA")
+    box = im.getchannel("A").getbbox()
+    im = im.crop(box) if box else im
+    scale = PANEL / max(im.size)
+    im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.LANCZOS)
+    face = Image.new("RGB", (PANEL, PANEL))
+    face.paste(im, ((PANEL - im.width) // 2, (PANEL - im.height) // 2), im)
+    face.save(path, format="PPM")
+
+
+# ---- the reply ---------------------------------------------------------------
+
+
+def pages(text: str, limit: int = PAGE_CHARS) -> list[str]:
+    """The reply in pieces the screen holds, cut after a sentence where one ends near enough."""
+    out, line = [], ""
+    for word in re.sub(r"[*_`#]+", "", text).split():
+        if line and (len(line) + 1 + len(word) > limit or (line[-1] in ".!?" and len(line) > limit // 2)):
+            out.append(line)
+            line = ""
+        line = f"{line} {word}" if line else word
+    return out + [line] if line else out
+
+
+def loudness(wav: bytes) -> list[float]:
+    """The voice's level every TICK_S, 0 to 1."""
+    with wave.open(io.BytesIO(wav)) as w:
+        samples = array.array("h", w.readframes(w.getnframes()))
+        step = max(1, int(w.getframerate() * TICK_S) * w.getnchannels())
+    levels = []
+    for i in range(0, len(samples), step):
+        part = samples[i:i + step]
+        levels.append((sum(v * v for v in part) / len(part)) ** 0.5)
+    top = max(levels, default=0) or 1
+    return [min(1.0, v / top) for v in levels]
+
+
+class Charm(Service):
+    """The gadget: a Service whose sessions carry the window's turns."""
+
+    window: Window
+    _turn = None
+    _sound = True
+
+    async def serve(self, session, vm, stop) -> Outcome:
+        running = asyncio.ensure_future(session.run(stop))
+        live = asyncio.ensure_future(self._live(session))
+        try:
+            return await running
+        finally:
+            for task in (live, self._turn):
+                if task is not None:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+            running.cancel()
+            self.window.set(ready=False, link="connecting", face="idle", caption="")
+
+    async def _live(self, session) -> None:
+        await session.wait_registered(60)
+        self.window.set(link="online", ready=True)
+        print("Connected. Hold Space (or Talk) in the window and speak, or type here and press Return.", flush=True)
+        try:
+            await self._character(session)
+        except Exception as exc:  # noqa: BLE001 - the stand-in stays; talking works without it
+            print(f"Couldn't get your Muse's picture ({type(exc).__name__}).")
+        await asyncio.Event().wait()
+
+    async def _character(self, session) -> None:
+        reply = await session.request("GET", IDENTITY_PATH, service="gadget")
+        path = picture_path(reply["response"])
+        if not path:
+            print(f"Your Muse has no picture to show (HTTP {reply['status']}); the stand-in stays.")
+            return
+        data = bytearray()
+        async with session.stream_http("GET", path, service="gadget",
+                                       max_buffer_bytes=MAX_PICTURE_BYTES) as stream:
+            if stream.status != 200:
+                raise ConnectionError(f"HTTP {stream.status}")
+            async for chunk in stream:
+                data += chunk
+                if len(data) > MAX_PICTURE_BYTES:
+                    raise ValueError("the picture is too large")
+        face = self.window.folder / "muse.ppm"
+        await asyncio.to_thread(write_face, bytes(data), face)
+        self.window.set(avatar_face=face)
+        print("Your Muse's own picture is the character now.")
+
+    async def run_window(self) -> None:
+        """The window's events, until it closes."""
+        async for event, rest in self.window.events():
+            if event == "talk":
+                self._stop_turn()
+            elif event == "voice" and rest != "none":
+                path, _, loudest = rest.rpartition(" ")
+                if int(loudest) < 40:
+                    self.window.set(face="idle")
+                    print("The microphone was silent. Allow it for your terminal app in System Settings > "
+                          "Privacy & Security > Microphone, or type here instead.")
+                    continue
+                wav = Path(path).read_bytes()
+                Path(path).unlink()
+                self.ask(lambda s: s.send_voice(wav, output_modality=self._modality(), device="mcu-wearable"))
+            elif event == "sound":
+                self._sound = rest == "1"
+            elif event == "error":
+                print("Window: " + rest)
+        self.stop()
+
+    def ask_text(self, text: str) -> None:
+        self._stop_turn()
+        self.ask(lambda s: s.send_chat(text, output_modality=self._modality(), device="mcu-wearable"))
+
+    def _modality(self) -> str:
+        return "voice" if self._sound else "text"
+
+    def _stop_turn(self) -> None:
+        if self._turn is not None:
+            self._turn.cancel()
+            self._turn = None
+
+    def ask(self, send) -> None:
+        session = self._current
+        if session is None or not session.registered.is_set():
+            self.window.set(face="idle")
+            print("Not connected yet.")
+            return
+        self._turn = asyncio.ensure_future(self._answer(session, send))
+
+    async def _answer(self, session, send) -> None:
+        self.window.set(caption="", face="thinking")
+        try:
+            turn = MuseTurn()
+            result = await send_and_wait(session, lambda: send(session), None, ANSWER_WAIT_S, turn=turn)
+            text = result.get("reply")
+            if not text:
+                why = result.get("error") or result.get("detail") or "it finished without words"
+                print(f"No answer: {why}")
+                self.window.set(caption="I didn't get an answer. Try again.")
+                await asyncio.sleep(3)
+                return
+            print(f"Muse: {text}", flush=True)
+            replies = [r for r in turn.replies.values() if r.text.strip()]
+            for reply in replies:
+                await self._say(session, reply)
+        except Exception as exc:  # noqa: BLE001 - one turn failing leaves the window usable
+            print(f"That turn failed: {type(exc).__name__}: {exc}")
+        finally:
+            if self._turn is None or self._turn is asyncio.current_task():   # else the next turn's own
+                self.window.set(level=0, caption="", face="idle")
+
+    async def _speech(self, session, message_id: str) -> tuple[Path, list[float]] | None:
+        mp3, wav = self.window.folder / "reply.mp3", self.window.folder / "reply.wav"
+        try:
+            data = b"".join([chunk async for chunk in session.stream_tts(message_id)])
+            mp3.write_bytes(data)
+            done = await asyncio.to_thread(subprocess.run, [
+                "/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(mp3), str(wav)],
+                capture_output=True)
+            if done.returncode:
+                raise ValueError("the audio couldn't be read")
+            return wav, loudness(wav.read_bytes())
+        except Exception as exc:  # noqa: BLE001 - shown without the voice
+            print(f"(no voice for this reply: {type(exc).__name__}: {exc})")
+            return None
+
+    async def _say(self, session, reply) -> None:
+        speech = await self._speech(session, reply.message_id) if self._sound else None
+        shown = pages(reply.text)
+        length = sum(map(len, shown)) or 1
+        seconds = len(speech[1]) * TICK_S if speech else max(2.5, length * READ_S_PER_CHAR)
+        player = None
+        if speech:
+            player = await asyncio.create_subprocess_exec("/usr/bin/afplay", str(speech[0]))
+        try:
+            self.window.set(face="speaking")
+            started, page = time.monotonic(), -1
+            while (at := time.monotonic() - started) < seconds:
+                said, now = at / seconds * length, 0
+                while now < len(shown) - 1 and said >= sum(map(len, shown[:now + 1])):
+                    now += 1
+                if now != page:
+                    page = now
+                    self.window.set(caption=shown[page])
+                if speech:
+                    self.window.set(level=f"{speech[1][min(int(at / TICK_S), len(speech[1]) - 1)]:.2f}")
+                await asyncio.sleep(TICK_S)
+            if player:
+                await player.wait()
+        finally:
+            if player and player.returncode is None:
+                player.kill()
+
+
+class NoCommands:
+    """The executor: Muse gets nothing to run on this Mac."""
+
+    def specs(self, **_) -> dict:
+        return {}
+
+    def run(self, name, params, timeout_ms=None) -> dict:
+        return {"ok": False, "error": "this device runs no commands"}
+
+
+async def run_charm(window: Window, face: Path | None) -> None:
+    charm = Charm(identity=identity.load_or_create(), executor=NoCommands(), sdk_token=config.sdk_token(),
+                  display_name="Charm preview", model_id="charm-preview", model_name="Charm preview (Mac)",
+                  guide=GUIDE)
+    charm.window = window
+    await window.open()
+    window.set(clock=time.strftime("%H:%M"), battery=100, usb=False, wifi="connected", ble="connected",
+               paired=True, link="connecting")
+    if face:
+        window.set(avatar_face=face)
+        window.set(**{"avatar_face.pick": "avatar"})
+    loop = asyncio.get_running_loop()
+
+    def typed() -> None:
+        line = sys.stdin.readline()
+        if not line:
+            loop.remove_reader(sys.stdin)
+        elif line.strip():
+            charm.ask_text(line.strip())
+
+    if sys.stdin.isatty():
+        loop.add_reader(sys.stdin, typed)
+
+    async def clock() -> None:
+        while True:
+            await asyncio.sleep(20)
+            window.set(clock=time.strftime("%H:%M"))
+
+    ticking, screen = asyncio.ensure_future(clock()), asyncio.ensure_future(charm.run_window())
+    try:
+        await charm.run()
+    finally:
+        for task in (ticking, screen):
+            task.cancel()
+        await window.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--simulator", type=Path, default=REPO / "esp32/simulator/build/muse_simulator")
+    parser.add_argument("--face", type=Path, help="a 466x466 P6 stand-in until your Muse's picture arrives")
+    parser.add_argument("--forget", action="store_true", help="forget the pairing and the SDK token on this Mac")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.ERROR, format="%(name)s: %(message)s")
+    if args.forget:
+        config.forget_owner()
+        (config.state_dir() / config.SDK_TOKEN_FILE).unlink(missing_ok=True)
+        print("Forgotten on this Mac. Remove the device in the Muse app too (Settings > Devices).")
+        return 0
+    try:
+        if not pair_if_needed():
+            return 1
+        with tempfile.TemporaryDirectory() as folder:
+            asyncio.run(run_charm(Window([str(args.simulator)], Path(folder)), args.face))
+    except (BluetoothUnavailable, tls.TrustStoreError) as exc:
+        print(exc)
+        return 1
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

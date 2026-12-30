@@ -1192,7 +1192,7 @@ class Service:
 
 
 async def send_and_wait(session: LinkSession, send, session_id: str | None,
-                        wait_s: float) -> dict:
+                        wait_s: float, *, turn: MuseTurn | None = None) -> dict:
     """Send a message with ``send()`` and wait up to ``wait_s`` seconds in all for Muse's answer.
 
     The chat subscription opens before the message goes. As on the ESP32
@@ -1207,10 +1207,13 @@ async def send_and_wait(session: LinkSession, send, session_id: str | None,
     with ``"detail"`` saying why. ``"partial"`` is true when the wait ran out
     while Muse was still answering. A send Muse didn't acknowledge in time
     returns ``"sent": "unknown"``.
+
+    Pass a new ``turn`` for this ``session_id`` to read the replies and their
+    message ids (``stream_tts``) from it.
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + wait_s
-    reader = _ReplyReader(MuseTurn(session_id))
+    reader = _ReplyReader(turn if turn is not None else MuseTurn(session_id))
     opened = asyncio.Event()
 
     def follow() -> asyncio.Future:

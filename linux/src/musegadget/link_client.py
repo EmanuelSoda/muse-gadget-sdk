@@ -622,14 +622,15 @@ class LinkSession:
     @asynccontextmanager
     async def stream_http(
         self, method: str, path: str, body: bytes = b"", *, headers: Sequence[Header] = (),
-        max_buffer_bytes: int = MAX_STREAM_BUFFER_BYTES,
+        max_buffer_bytes: int = MAX_STREAM_BUFFER_BYTES, service: str = "daemon",
     ) -> AsyncIterator[HttpStream]:
         """Open a bounded HTTP response stream; closing it cancels its request.
 
         The response status and headers are available on entry. Consumers
         iterate byte chunks without holding up the control stream. Pending
         chunks coalesce into 16 KiB buffers. A consumer that exceeds its byte
-        budget fails independently; the default budget is 1 MiB.
+        budget fails independently; the default budget is 1 MiB. ``service``
+        names the VM backend, as in :meth:`request`.
         """
         if not self._running:
             raise ConnectionError("Muse session is not connected")
@@ -639,7 +640,7 @@ class LinkSession:
         def encrypt():
             nonlocal stream_id
             encrypted = self._transport.encrypt_http_request(
-                method, path, body, headers=self._http_headers(headers),
+                method, path, body, service=service, headers=self._http_headers(headers),
             )
             stream_id = encrypted.stream_id
             self._streams[stream_id] = stream
@@ -654,7 +655,7 @@ class LinkSession:
                 self._streams.pop(stream_id, None)
                 if not stream.ended and not stream.reset_requested:
                     stream.reset_requested = True
-                    await self._reset_stream(stream_id)
+                    await self._reset_stream(stream_id, service)
             stream.close()
 
     async def open_side_chat(self, session_id: str) -> SideChat:
@@ -740,12 +741,12 @@ class LinkSession:
                     yield chunk
                 return
 
-    async def _reset_stream(self, stream_id: int) -> None:
+    async def _reset_stream(self, stream_id: int, service: str = "daemon") -> None:
         if not self._running:
             return
         try:
             await self._send_complete(
-                lambda: self._transport.encrypt_reset(stream_id, reason="consumer closed"),
+                lambda: self._transport.encrypt_reset(stream_id, service=service, reason="consumer closed"),
             )
         except Exception:
             log.debug("could not cancel closed Muse stream", exc_info=True)

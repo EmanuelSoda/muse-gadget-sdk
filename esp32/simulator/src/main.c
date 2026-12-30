@@ -28,6 +28,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "lvgl.h"   /* with LV_USE_SDL, LVGL 9.6 declares its SDL driver here */
 
@@ -54,6 +56,7 @@
 #define FRAME_STEP_MS 5
 
 static volatile sig_atomic_t s_quit;
+static bool s_bridge, s_space;   /* MUSE_SIM_BRIDGE; Space held */
 static bool s_ready;
 static float s_level;
 static float s_progress;
@@ -1205,6 +1208,8 @@ static int event_watch(void *userdata, SDL_Event *event)
     } else if (down && key == SDLK_h) {
         select_mode(MUSE_MODE_IDLE);
         muse_state_make_happy();
+    } else if (key == SDLK_SPACE && s_bridge) {
+        s_space = down;
     } else if (key == SDLK_SPACE) {
         select_mode(down ? MUSE_MODE_LISTENING : MUSE_MODE_THINKING);
     } else if (down && (key == SDLK_PLUS || key == SDLK_EQUALS || key == SDLK_KP_PLUS)) {
@@ -1225,6 +1230,183 @@ static int event_watch(void *userdata, SDL_Event *event)
         (void)write_snapshot("muse-simulator.ppm");
     }
     return 1;
+}
+
+/* MUSE_SIM_BRIDGE=DIR: the window is another program's face (mac/charm.py). It takes scenario lines on stdin while
+ * it runs, and says on stdout what the person does: "@talk 1" as Talk (Space, or the control on the screen) goes
+ * down, then "@voice FILE LOUDEST" with what the microphone heard, or "@voice none", as it comes up; "@sound 0|1".
+ * The microphone is open only while Talk is held. "ready=true" lets a turn start. */
+#define MIC_HZ 16000
+#define MIC_MAX_S 60
+
+static bool s_bridge_ready;
+static SDL_AudioDeviceID s_mic_dev;
+static int16_t *s_heard;
+static size_t s_heard_n;
+
+static void put_le(FILE *f, uint32_t v, int n)
+{
+    while (n--) {
+        fputc((int)(v & 255), f);
+        v >>= 8;
+    }
+}
+
+static bool write_wav(const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        return false;
+    }
+    uint32_t size = (uint32_t)(s_heard_n * 2);
+    fwrite("RIFF", 1, 4, f);
+    put_le(f, 36 + size, 4);
+    fwrite("WAVEfmt ", 1, 8, f);
+    put_le(f, 16, 4);
+    put_le(f, 1, 2);
+    put_le(f, 1, 2);
+    put_le(f, MIC_HZ, 4);
+    put_le(f, MIC_HZ * 2, 4);
+    put_le(f, 2, 2);
+    put_le(f, 16, 2);
+    fwrite("data", 1, 4, f);
+    put_le(f, size, 4);
+    for (size_t i = 0; i < s_heard_n; i++) {
+        put_le(f, (uint16_t)s_heard[i], 2);
+    }
+    return fclose(f) == 0;
+}
+
+static void mic_pull(void)
+{
+    size_t from = s_heard_n, room = MIC_HZ * MIC_MAX_S - s_heard_n;
+    uint32_t got = SDL_DequeueAudio(s_mic_dev, s_heard + s_heard_n, (uint32_t)(room * 2));
+    s_heard_n += got / 2;
+    if (s_heard_n == from) {
+        return;
+    }
+    double sum = 0;
+    for (size_t i = from; i < s_heard_n; i++) {
+        sum += (double)s_heard[i] * s_heard[i];
+    }
+    float level = (float)(sqrt(sum / (double)(s_heard_n - from)) / 5000);
+    muse_state_set_level(level > 1 ? 1 : level);
+}
+
+static void bridge_talk(const char *dir, bool down)
+{
+    if (down) {
+        if (!s_heard) {
+            s_heard = malloc(MIC_HZ * MIC_MAX_S * sizeof(int16_t));
+        }
+        s_heard_n = 0;
+        SDL_AudioSpec want = { .freq = MIC_HZ, .format = AUDIO_S16SYS, .channels = 1, .samples = 512 };
+        if (s_heard && SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
+            s_mic_dev = SDL_OpenAudioDevice(NULL, 1, &want, NULL, 0);
+        }
+        if (!s_mic_dev) {
+            printf("@error microphone: %s\n", SDL_GetError());
+        } else {
+            SDL_PauseAudioDevice(s_mic_dev, 0);
+        }
+        muse_state_set_caption("%s", "");
+        select_mode(MUSE_MODE_LISTENING);
+        printf("@talk 1\n");
+        return;
+    }
+    int loudest = 0;
+    if (s_mic_dev) {
+        mic_pull();
+        SDL_CloseAudioDevice(s_mic_dev);
+        s_mic_dev = 0;
+        for (size_t i = 0; i < s_heard_n; i++) {
+            int v = abs(s_heard[i]);
+            loudest = v > loudest ? v : loudest;
+        }
+    }
+    muse_state_set_level(0);
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/voice.wav", dir);
+    bool sent = s_heard_n > MIC_HZ * 3 / 10 && write_wav(path);   /* a tap isn't a question */
+    select_mode(sent ? MUSE_MODE_THINKING : MUSE_MODE_IDLE);
+    if (sent) {
+        printf("@voice %s %d\n", path, loudest);
+    } else {
+        printf("@voice none\n");
+    }
+}
+
+static void bridge_tick(const char *dir)
+{
+    static bool talking, sound = true;
+    static char line[2048];
+    static size_t n;
+    char buf[512];
+    ssize_t got = read(STDIN_FILENO, buf, sizeof(buf));
+    if (got == 0) {
+        s_quit = 1;   /* the other program is gone */
+    }
+    for (ssize_t i = 0; i < got; i++) {
+        if (buf[i] != '\n') {
+            if (n < sizeof(line) - 1) line[n++] = buf[i];
+            continue;
+        }
+        line[n] = '\0';
+        n = 0;
+        char *value = strchr(line, '=');
+        if (!value) {
+            continue;
+        }
+        *value++ = '\0';
+        if (!strcmp(line, "ready")) {
+            s_bridge_ready = !strcmp(value, "true");
+        } else if (!apply_setting(line, value, true)) {
+            printf("@error unknown setting %s\n", line);
+        }
+    }
+    /* A touch talks once it is held: a tap or a swipe on the same place is something else. */
+    static uint32_t touched;
+    if (!sim_services_touch_talk()) {
+        touched = lv_tick_get();
+    }
+    bool down = s_space || lv_tick_elaps(touched) >= 200;
+    if (talking && s_mic_dev) {
+        mic_pull();
+    }
+    if (down != talking && (talking || s_bridge_ready)) {
+        talking = down;
+        bridge_talk(dir, down);
+    }
+    if (muse_settings_speaker_on() != sound) {
+        sound = !sound;
+        printf("@sound %d\n", sound);
+    }
+}
+
+/* MUSE_SIM_DEMO=1: a turn that plays by itself. The level moves as a voice's would, and a while after listening
+ * comes a made-up reply. Nothing here talks to Muse. */
+static void demo_tick(void)
+{
+    static muse_mode_t last = MUSE_MODE_IDLE;
+    static uint32_t since;
+    muse_mode_t mode = muse_state_mode(NULL);
+    uint32_t now = lv_tick_get();
+    if (mode != last) {
+        last = mode;
+        since = now;
+        if (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_THINKING) muse_state_set_caption("%s", "");
+        if (mode == MUSE_MODE_SPEAKING) muse_state_set_caption("%s", "This is a demo reply. I'm not connected yet!");
+    }
+    float t = now / 1000.0f;
+    bool voice = mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING;
+    float level = voice ? fabsf(sinf(t * 7.3f)) * (0.55f + 0.45f * sinf(t * 2.1f)) : 0;
+    muse_state_set_level(level);
+    if (mode == MUSE_MODE_THINKING && now - since > 2800) {
+        muse_state_set_mode(MUSE_MODE_SPEAKING);
+    } else if (mode == MUSE_MODE_SPEAKING && now - since > 6500) {
+        muse_state_set_mode(MUSE_MODE_IDLE);
+        muse_state_set_caption("%s", "");
+    }
 }
 
 int main(int argc, char **argv)
@@ -1303,7 +1485,16 @@ int main(int argc, char **argv)
             return 1;
         }
     } else {
+        const char *demo = getenv("MUSE_SIM_DEMO");
+        const char *bridge = getenv("MUSE_SIM_BRIDGE");
+        if (bridge) {
+            s_bridge = true;
+            setvbuf(stdout, NULL, _IOLBF, 0);
+            fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK);
+        }
         while (!s_quit) {
+            if (demo && demo[0] == '1') demo_tick();
+            if (bridge) bridge_tick(bridge);
             render_for(FRAME_STEP_MS, true);
         }
     }

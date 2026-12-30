@@ -240,3 +240,7 @@ the bad line.
 
 See [THIRD_PARTY.md](THIRD_PARTY.md) for the desktop dependency versions and
 licenses.
+
+On a Mac, the charm window can also be a gadget of your own Muse, with its
+picture and real answers: [mac/README.md](../../mac/README.md). Without that,
+`MUSE_SIM_DEMO=1` plays a made-up turn after you talk.
