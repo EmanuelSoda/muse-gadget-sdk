@@ -920,8 +920,9 @@ static inline uint32_t on_ground(uint16_t v, uint32_t ground)
     return ground && CHARM_EMPTY(v) ? ground : spread(v);
 }
 
-/* On paper, an animation's picture with only the black around the character left empty: its eyes and outlines are as black,
- * and would show the paper. Sweeps as spread_from_edge's, in a copy kept until the picture changes. */
+/* On paper, an animation's picture with only the black around the character left empty: its eyes are as black, and
+ * would show the paper. (An outline as black that borders on the ground goes with it.) Sweeps as
+ * spread_from_edge's, in a copy kept until the picture changes. */
 static const uint16_t *inked(const uint16_t *src, int w, int h, uint32_t rev)
 {
     if (!s_ground) {

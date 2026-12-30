@@ -20,8 +20,14 @@ MUSE_CHARM=1 tools/muse/board.sh build s3-gadget
 MUSE_CHARM=1 tools/muse/board.sh flash s3-gadget
 ```
 
-The charm has its own partition table (`partitions_charm.csv`, 5 MB for the firmware). On a board that ran another
-Muse image, apps and files kept on it are lost: Muse sends them again.
+The first time, before `flash`, erase the board: Waveshare's demo or another Muse image leaves data where the charm keeps
+its files, and the animations then never install. It removes all that was on the board, that firmware included:
+
+```sh
+python -m esptool --chip esp32s3 -p PORT erase-flash
+```
+
+The charm has its own partition table (`partitions_charm.csv`, 5 MB for the firmware). Later flashes keep what is there.
 
 Pair it in the Muse app as any gadget. Your character's picture comes by itself a little after the first connection.
 
