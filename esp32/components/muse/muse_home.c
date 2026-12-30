@@ -56,10 +56,10 @@
 #endif
 
 /* Palette. */
-#define COLOR_TEXT 0xf2efff
-#define COLOR_DIM 0x8b84a8
-#define COLOR_CARD 0x1a1530
-#define COLOR_OK 0x6ff0bf
+#define COLOR_TEXT CHARM_OR(CHARM_TEXT, 0xf2efff)
+#define COLOR_DIM CHARM_OR(CHARM_DIM, 0x8b84a8)
+#define COLOR_CARD CHARM_OR(CHARM_CARD, 0x1a1530)
+#define COLOR_OK CHARM_OR(CHARM_GREEN, 0x6ff0bf)
 #define COLOR_CALL 0x2fbf71
 #define COLOR_CALL_PRESSED 0x249a5a
 #define COLOR_CALL_OFF 0x232328
@@ -68,7 +68,7 @@
 #define COLOR_MUTED 0x8e2426
 #define COLOR_BATTERY 0xc8c8c8
 #define COLOR_BATTERY_LOW 0xe53935
-#define COLOR_ACCENT 0xa77dff
+#define COLOR_ACCENT CHARM_OR(CHARM_BLUE, 0xa77dff)
 
 #define CALL_HOLD_MS 600        /* a long press starts (or ends) a Live call */
 #define TALK_HOLD_MS 250        /* the hold threshold, as muse_voice.c's */
@@ -1185,7 +1185,15 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
      * were, its bottom on theirs. */
     int box = pr(0.062 * g->short_side);
     box = box < 14 ? 14 : box;
-    s_lock = muse_icon_create(s_root, MUSE_ICON_LOCK, box, COLOR_DIM);
+    s_lock = muse_icon_create(s_root, MUSE_ICON_LOCK, box, CHARM_OR(CHARM_INK, COLOR_DIM));
+    if (muse_charm_on()) {   /* a round button: it's on the character */
+        lv_obj_set_style_radius(s_lock, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(s_lock, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(s_lock, lv_color_hex(CHARM_NIGHT), 0);
+        lv_obj_set_style_outline_color(s_lock, lv_color_hex(CHARM_NIGHT), 0);
+        lv_obj_set_style_outline_width(s_lock, box / 3 + 1, 0);
+        lv_obj_set_style_outline_pad(s_lock, -1, 0);
+    }
     lv_obj_align(s_lock, LV_ALIGN_CENTER, 0, (int)lround(g->dot_cy - box / 2.0 + g->dot_d / 2.0 - s_h / 2.0));
     lv_obj_add_flag(s_lock, LV_OBJ_FLAG_HIDDEN);
     bench_build(g, (int)lround(g->dot_cy + g->dot_d / 2.0 - box));
@@ -1420,6 +1428,11 @@ static void charm_layout(void)
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
     show(s_call, controls && !s_listening);
 #endif
+}
+
+bool muse_home_charm_top(void)
+{
+    return s_top && !lv_obj_has_flag(s_top, LV_OBJ_FLAG_HIDDEN);
 }
 
 bool muse_home_charm_open(void)

@@ -57,6 +57,9 @@ extern "C" {
 #define CHARM_DIM    0xb9bac6
 #define CHARM_PINK   0xff86ad
 #define CHARM_NIGHT  0x9d86ff
+#define CHARM_CARD   0x1f1f25   /* a row on the pages: Settings, the passcode, Status */
+/* The charm home's color where it's on, else the page's own. */
+#define CHARM_OR(charm, plain) (muse_charm_on() ? (charm) : (plain))
 
 /* Rows on the 466 px panel. */
 #define CHARM_FACE_W     340   /* the character's width */

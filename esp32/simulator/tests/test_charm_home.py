@@ -138,6 +138,12 @@ def main():
         assert len(seen) > 1 and FIGURE not in seen, f"the animation doesn't play: {seen}"
         near(render(folder, face + clips + "clip.idle=none\nclip.work=none\nadvance=600\n")((233, 440)), FIGURE, "no animation")
         near(render(folder, face + clips + "face=thinking\nadvance=600\n")((233, 440)), (0, 0, 255), "at work")
+        # The pages in the home's colors: Live call's round button and a pill; an answer to Muse's question.
+        at = render(folder, face + "page=settings\nadvance=900\n")
+        near(at((85, 120)), GREEN, "Live call's button")
+        near(at((85, 201)), BLUE, "Sound's button")
+        near(at((233, 90)), (0x1F, 0x1F, 0x25), "a row")
+        near(render(folder, face + "options=Pizza|Salad\nadvance=900\n")((130, 154)), YELLOW, "an answer")
         # No meter on these: the ring says the mic is on.
         for what, scenario in (("locked", "passcode=1234\npasslock=true\nadvance=900\nface=listening\nring=true\n"),
                                ("idle", "ring=true\n"),

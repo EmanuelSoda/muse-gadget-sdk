@@ -17,6 +17,7 @@
 #include "muse_theme_lvgl.h"
 #include "muse_options_ui.h"
 #include "muse_options.h"
+#include "muse_charm.h"
 #include "muse_state.h"
 #include <stdint.h>
 #include <math.h>
@@ -47,7 +48,7 @@ static void open_options(lv_event_t *e)
 static uint32_t s_outside_press_generation;
 static void outside_touch(lv_event_t *e)
 {
-    if (lv_event_get_target(e) != s_overlay) return;
+    if (lv_event_get_target(e) != s_overlay && lv_event_get_target(e) != s_panel) return;
     if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
         s_outside_press_generation = s_view->generation;
         return;
@@ -93,7 +94,7 @@ static lv_obj_t *label(lv_obj_t *parent, const char *text)
 #if CONFIG_MUSE_CJK_FONT_24
     lv_obj_set_style_text_line_space(obj, 4, 0);   /* 24 px captions on 28 px lines */
 #endif
-    muse_theme_set_style_text_color(obj, lv_color_hex(0xf0edf8), 0);
+    muse_theme_set_style_text_color(obj, lv_color_hex(CHARM_OR(CHARM_TEXT, 0xf0edf8)), 0);
     return obj;
 }
 
@@ -102,6 +103,12 @@ void muse_options_ui_start(int width, int height, bool round, const lv_font_t *f
     s_view = lv_malloc_zeroed(sizeof(*s_view));
     if (!s_view) return;
     s_font = font;
+    if (muse_charm_on() && height >= 400) {   /* the replies' type; the captions' for what it lacks */
+        static lv_font_t type;
+        type = lv_font_montserrat_20;
+        type.fallback = font;
+        s_font = &type;
+    }
     s_open = lv_button_create(lv_layer_top());
 #if CONFIG_MUSE_CJK_FONT_24
     lv_obj_set_size(s_open, LV_SIZE_CONTENT, 48);
@@ -117,6 +124,15 @@ void muse_options_ui_start(int width, int height, bool round, const lv_font_t *f
      * and collapses the control to a small blank square on the device. */
     lv_obj_t *open_label = label(s_open, "Options");
     lv_obj_set_width(open_label, LV_SIZE_CONTENT);
+    if (muse_charm_on()) {
+        lv_obj_set_style_bg_opa(s_open, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(s_open, lv_color_hex(CHARM_YELLOW), 0);
+        lv_obj_set_style_radius(s_open, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_text_color(open_label, lv_color_hex(CHARM_INK), 0);
+        lv_obj_set_height(s_open, 48);
+        lv_obj_set_style_pad_hor(s_open, 26, 0);
+        lv_obj_center(open_label);
+    }
     lv_obj_add_flag(s_open, LV_OBJ_FLAG_HIDDEN);
 
     /* A separate top-layer object owns touches; its gestures never bubble to
@@ -153,9 +169,28 @@ void muse_options_ui_start(int width, int height, bool round, const lv_font_t *f
     lv_obj_set_style_outline_width(s_panel, 0, 0);
     lv_obj_set_style_clip_corner(s_panel, true, 0);
     lv_obj_set_style_pad_all(s_panel, 12, 0);
+    if (muse_charm_on()) {   /* the question and its answers alone on the black, as the home's controls */
+        lv_obj_set_style_bg_opa(s_overlay, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_opa(s_panel, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(s_panel, 0, 0);
+        lv_obj_set_style_radius(s_panel, 0, 0);
+        lv_obj_set_style_clip_corner(s_panel, false, 0);
+        lv_obj_set_style_pad_all(s_panel, 4, 0);
+        lv_obj_set_style_pad_row(s_panel, 10, 0);
+        lv_obj_set_flex_align(s_panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    }
     lv_obj_set_flex_flow(s_panel, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(s_panel, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_panel, LV_SCROLLBAR_MODE_AUTO);
+    if (muse_charm_on()) {   /* it scrolls down to the round edge; what's free of it folds too */
+        int top = (height - panel_h) / 2;
+        lv_obj_set_height(s_panel, height - top);
+        lv_obj_align(s_panel, LV_ALIGN_TOP_MID, 0, top);
+        lv_obj_set_style_pad_bottom(s_panel, height / 4, 0);
+        lv_obj_set_scrollbar_mode(s_panel, LV_SCROLLBAR_MODE_OFF);
+        lv_obj_add_event_cb(s_panel, outside_touch, LV_EVENT_PRESSED, NULL);
+        lv_obj_add_event_cb(s_panel, outside_touch, LV_EVENT_CLICKED, NULL);
+    }
     lv_obj_remove_flag(s_panel, LV_OBJ_FLAG_SCROLL_CHAIN_VER | LV_OBJ_FLAG_GESTURE_BUBBLE);
 }
 
@@ -174,6 +209,10 @@ void muse_options_ui_tick(bool available)
         if (have) {
             lv_obj_t *question = label(s_panel, s_view->question[0] ? s_view->question : "Choose an option");
             lv_obj_set_style_text_line_space(question, 4, 0);
+            if (muse_charm_on()) {
+                lv_obj_set_style_text_align(question, LV_TEXT_ALIGN_CENTER, 0);
+                lv_obj_set_style_pad_bottom(question, 6, 0);
+            }
             for (int i = 0; i < s_view->count; ++i) {
                 lv_obj_t *button = lv_button_create(s_panel);
                 lv_obj_set_width(button, lv_pct(100));
@@ -184,7 +223,18 @@ void muse_options_ui_tick(bool available)
                 lv_obj_set_style_min_height(button, 44, 0);
 #endif
                 muse_theme_set_style_bg_color(button, lv_color_hex(i == s_view->selected ? 0x67508e : 0x302642), 0);
-                label(button, s_view->labels[i]);
+                lv_obj_t *text = label(button, s_view->labels[i]);
+                if (muse_charm_on()) {
+                    static const uint32_t COLORS[] = { CHARM_YELLOW, CHARM_BLUE, CHARM_PINK, CHARM_GREEN };
+                    bool dim = s_view->status != MUSE_OPTIONS_READY && i != s_view->selected;
+                    lv_obj_set_style_bg_color(button, lv_color_hex(dim ? CHARM_CARD : COLORS[i % 4]), 0);
+                    lv_obj_set_style_text_color(text, lv_color_hex(dim ? CHARM_DIM : CHARM_INK), 0);
+                    lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_CENTER, 0);
+                    lv_obj_set_style_radius(button, 32, 0);
+                    lv_obj_set_style_min_height(button, 60, 0);
+                    lv_obj_set_style_pad_ver(button, 18, 0);
+                    lv_obj_set_style_shadow_width(button, 0, 0);
+                }
                 lv_obj_add_event_cb(button, select_option, LV_EVENT_ALL, (void *)(intptr_t)i);
                 if (s_view->status != MUSE_OPTIONS_READY) lv_obj_add_state(button, LV_STATE_DISABLED);
             }

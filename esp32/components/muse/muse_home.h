@@ -117,6 +117,8 @@ void muse_home_set_listening(bool on);
 bool muse_home_talk_at(int x, int y);
 /* The charm home has words or controls up: the character makes room. */
 bool muse_home_charm_open(void);
+/* Its top row shows, at the panel's very top: with the controls, or for a low battery. */
+bool muse_home_charm_top(void);
 
 /* A hold on the screen is past the threshold: the face doesn't slide. */
 bool muse_home_holding(void);

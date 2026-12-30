@@ -168,14 +168,14 @@ static const char *TAG = "muse_ui";
 #define VOLUME_HINT_HOLD_MS 450
 #define VOLUME_HINT_FADE_MS 250
 
-#define COLOR_DIM 0x8b84a8
-#define COLOR_CAPTION 0xd8d2ff
+#define COLOR_DIM CHARM_OR(CHARM_DIM, 0x8b84a8)
+#define COLOR_CAPTION CHARM_OR(CHARM_TEXT, 0xd8d2ff)
 #define COLOR_RING_BG 0x140f22
 #define COLOR_METER_OFF 0x1d1733
-#define COLOR_ACCENT 0xa77dff
+#define COLOR_ACCENT CHARM_OR(CHARM_BLUE, 0xa77dff)
 #define COLOR_DOT_OFF 0x464646   /* white on, #464646 off */
 #define COLOR_DOT_ON 0xffffff
-#define COLOR_LIT 0xf2efff
+#define COLOR_LIT CHARM_OR(CHARM_TEXT, 0xf2efff)
 #define COLOR_APPROVAL 0x3fe0d0     /* Muse waits for the owner's OK: unlike busy's amber working accent */
 #define COLOR_NO_CREDITS 0xff6e6e
 #define SETTINGS_TICK_S 0.25f
@@ -699,6 +699,16 @@ static void set_pair_ok(pair_ok_t card)
     lv_obj_set_style_border_width(s_pair_code, on ? 2 : 0, 0);
     lv_obj_set_style_pad_hor(s_pair_code, on ? 14 : 0, 0);
     lv_obj_set_style_pad_ver(s_pair_code, on ? 4 : 0, 0);
+    if (muse_charm_on()) {   /* a filled button, as the home's controls */
+        lv_obj_set_style_border_width(s_pair_code, 0, 0);
+        lv_obj_set_style_radius(s_pair_code, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(s_pair_code, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_color(s_pair_code, lv_color_hex(CHARM_GREEN), 0);
+        lv_obj_set_style_text_color(s_pair_code, lv_color_hex(on ? CHARM_INK : CHARM_BLUE), 0);
+        lv_obj_set_style_text_letter_space(s_pair_code, on ? 0 : 6, 0);
+        lv_obj_set_style_pad_hor(s_pair_code, on ? 28 : 0, 0);
+        lv_obj_set_style_pad_ver(s_pair_code, on ? 10 : 0, 0);
+    }
 }
 static lv_obj_t *s_upd_bar;   /* the update's bar, made at the first update (none before) */
 static lv_obj_t *s_canvas;
@@ -3834,9 +3844,13 @@ static void build_overlays(void)
     lv_obj_set_style_pad_row(s_notify_card, s_small ? 6 : 14, 0);
     lv_obj_set_style_radius(s_notify_card, s_small ? 10 : 24, 0);
     lv_obj_set_style_bg_opa(s_notify_card, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_notify_card, lv_color_hex(0x1a1530), 0);
+    lv_obj_set_style_bg_color(s_notify_card, lv_color_hex(CHARM_OR(CHARM_CARD, 0x1a1530)), 0);
     lv_obj_set_style_border_color(s_notify_card, lv_color_hex(COLOR_ACCENT), 0);
     lv_obj_set_style_border_width(s_notify_card, 2, 0);
+    if (muse_charm_on()) {
+        lv_obj_set_style_border_width(s_notify_card, 0, 0);
+        lv_obj_set_style_radius(s_notify_card, 48, 0);
+    }
     lv_obj_add_flag(s_notify_card, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(s_notify_card, on_notify_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -3884,9 +3898,13 @@ static void build_overlays(void)
     lv_obj_set_style_pad_row(s_pair, s_small ? 4 : 10, 0);
     lv_obj_set_style_radius(s_pair, s_small ? 10 : 24, 0);
     lv_obj_set_style_bg_opa(s_pair, LV_OPA_COVER, 0);
-    muse_theme_set_style_bg_color(s_pair, lv_color_hex(0x1a1530), 0);
+    muse_theme_set_style_bg_color(s_pair, lv_color_hex(CHARM_OR(CHARM_CARD, 0x1a1530)), 0);
     muse_theme_set_style_border_color(s_pair, lv_color_hex(COLOR_ACCENT), 0);
     lv_obj_set_style_border_width(s_pair, 2, 0);
+    if (muse_charm_on()) {
+        lv_obj_set_style_border_width(s_pair, 0, 0);
+        lv_obj_set_style_radius(s_pair, 48, 0);
+    }
     lv_obj_remove_flag(s_pair, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_pair, LV_OBJ_FLAG_HIDDEN);
     s_pair_title = make_label(s_pair, muse_lang_montserrat(font_pick(&lv_font_montserrat_20, FONT_COMPACT)), COLOR_LIT);
