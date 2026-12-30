@@ -69,6 +69,22 @@ the sensor out of it. If upright is wrong, hold the charm as you like it for a s
 | Bottom, 1.5 s | power off |
 | Bottom, twice | Bluetooth setup |
 
+In an app, holding the top button for 2 seconds or a short press of the bottom one leaves it.
+
+## Answer cards and apps
+
+Muse shows an answer on the screen with `display.card` (weather, a price, an agenda), in every charm build. For apps
+that Muse writes, build with them:
+
+```sh
+MUSE_APPS=1 MUSE_CHARM=1 tools/muse/board.sh build s3-gadget
+```
+
+then turn on Run apps in Settings. The image leaves 124 KB of its 4 MB slot. An app gets up to 2 MB of PSRAM, beyond 1 MB
+kept for the rest. The character's animations need 1.4 MB, so they stop while an app is open and come back after it.
+Muse reads how to make apps from a guide that the [Mac's charm](../../mac/README.md) saves among its files; without it,
+send Muse `components/muse_apps/sdk/MUSE.md`.
+
 ## What differs from the charm on a Mac
 
 - **Animations** are 240 px at 12 pictures a second, drawn at 400 px: softer and less fluid than the Mac's 400 px at
@@ -100,6 +116,8 @@ the reply is then the app's to speak.
    skipped.
 3. Talk by the top button and on the screen, a long reply spoken aloud, then a call with no phone near, and one through
    the phone. In a call, the console's free internal memory: Wi-Fi, Bluetooth and the call share it.
-4. Upright with both buttons on the right, then turned to each side: the picture follows, a tap lands where it's drawn,
+4. Ask for the weather: the card shows, the character under it. With Run apps on, run an app twice: `app.status` says
+   the memory it got, and `avatar.motion` that the animations came back.
+5. Upright with both buttons on the right, then turned to each side: the picture follows, a tap lands where it's drawn,
    and Talk is beside the top button. In the light look, the character's edges.
-5. An hour on battery with the screen on, and a night asleep.
+6. An hour on battery with the screen on, and a night asleep.

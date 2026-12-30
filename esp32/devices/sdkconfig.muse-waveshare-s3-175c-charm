@@ -20,6 +20,8 @@
 # The type measured for a 466 px panel, and the charm home (components/muse/muse_charm.h).
 CONFIG_MUSE_UI_PANEL_TYPE=y
 CONFIG_MUSE_UI_CHARM=y
+# Its guide for Muse: answer cards and apps. The Mac's charm shares that part (mac/charm.py).
+CONFIG_MUSE_DEVICE_GUIDE="devices/guides/muse-waveshare-s3-175c-charm.md"
 
 # The account's picture comes by itself (CONFIG_MUSE_AVATAR_FACE, the gadget overlay's). Its animations are a pack
 # a computer makes from the account's own videos: mac/charm.py saves it among the Muse's files, and the board installs

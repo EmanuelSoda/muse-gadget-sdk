@@ -55,6 +55,7 @@
 #include "muse_audio.h"
 #include "muse_board.h"
 #include "muse_charm.h"
+#include "muse_card.h"
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
 #include "muse_call.h"
 #include "muse_subs.h"
@@ -3073,6 +3074,7 @@ static void build_screen(void)
         muse_home_build(face, &s_hg);
         if (muse_charm_on()) {
             muse_charm_turn_build(face);
+            muse_card_build(face);
             lv_obj_add_event_cb(face, on_call_page_tap, LV_EVENT_SHORT_CLICKED, NULL);
             lv_obj_add_event_cb(s_canvas, on_call_page_tap, LV_EVENT_SHORT_CLICKED, NULL);
         }
@@ -4847,7 +4849,8 @@ static void update_status(muse_mode_t mode, float now)
             view.stale = true;   /* a page wrapped for the old layout is wrapped again */
 #endif
         }
-        bool wordless = muse_charm_on() && mode == MUSE_MODE_THINKING && !caption[0];   /* the character stays large */
+        bool wordless = muse_card_up() ||   /* the card has the answer */
+                        (muse_charm_on() && mode == MUSE_MODE_THINKING && !caption[0]);   /* the character stays large */
         if ((mode == MUSE_MODE_THINKING || mode == MUSE_MODE_SPEAKING) && !wordless && !muse_passcode_ui_locked_face() &&
             !(muse_charm_on() && muse_voice_in_call() && muse_home_controls_open())) {
             answer = layout;   /* no reply text on the locked face */
@@ -4873,6 +4876,13 @@ static void update_status(muse_mode_t mode, float now)
     if (answer != s_answer || relaid) {
         set_answer(answer);
         fresh = true;   /* the caption moves between labels */
+    }
+    static bool carded;
+    if (muse_card_up() != carded) {
+        carded = !carded;
+        if (answer < 0) {   /* the built-in character stands under the card as under a reply */
+            move_muse(carded ? s_answers[ANSWER_READ].px : s_canvas_px, carded ? s_answers[ANSWER_READ].y : s_big_y);
+        }
     }
     /* Activity is a caption below Muse, rather than a long header above it.
      * It covers only what was on the line when it began (the stored reply
@@ -5038,11 +5048,13 @@ static void charm_turn(muse_mode_t mode)
     muse_voice_view_t view = muse_voice_call_view();
     call = call || (!page && !muse_passcode_ui_locked_face() && !muse_home_charm_open() && view != MUSE_VOICE_VIEW_NONE &&
                     view != MUSE_VOICE_VIEW_CONNECTING && view != MUSE_VOICE_VIEW_ENDING);
-    muse_charm_turn_tick(call ? MUSE_MODE_LISTENING : other ? MUSE_MODE_IDLE : mode, s_level, page, name);
-    muse_home_set_listening(muse_charm_listening());
+    muse_card_tick(mode, !other && !call && !muse_passcode_ui_covering());
+    bool card = muse_card_up();
+    muse_charm_turn_tick(call ? MUSE_MODE_LISTENING : other || card ? MUSE_MODE_IDLE : mode, s_level, page, name);
+    muse_home_set_listening(muse_charm_listening() || card);   /* either has the clock's place */
     if (face_bg_up() && !muse_passcode_ui_covering()) {
         bool waiting = mode == MUSE_MODE_SPEAKING && muse_voice_reply_waiting();   /* a reply to come isn't speech */
-        charm_place_t place = page ? CHARM_AT_REPLY : muse_charm_listening() ? CHARM_AT_TALK
+        charm_place_t place = card ? muse_card_place() : page ? CHARM_AT_REPLY : muse_charm_listening() ? CHARM_AT_TALK
                               : muse_home_charm_open() ? CHARM_AT_CONTROLS : CHARM_AT_REST;
         const void *motion = charm_motion_begin(waiting ? MUSE_MODE_IDLE : mode);
         muse_charm_live_tick(s_face_bg, s_face_bg_buf,
@@ -5052,7 +5064,7 @@ static void charm_turn(muse_mode_t mode)
     } else if (s_canvas && lv_obj_get_style_translate_x(s_canvas, 0) != muse_charm_sway()) {
         lv_obj_set_style_translate_x(s_canvas, muse_charm_sway(), 0);
     }
-    muse_charm_play_tick(mode == MUSE_MODE_IDLE && !other && !page && !muse_passcode_ui_covering() && muse_link_token_stored(),
+    muse_charm_play_tick(mode == MUSE_MODE_IDLE && !other && !page && !card && !muse_passcode_ui_covering() && muse_link_token_stored(),
                          muse_home_charm_open());
 }
 

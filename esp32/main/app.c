@@ -54,6 +54,9 @@
 #if CONFIG_HOMEHUB_PAIR_CONFIRM_CONSOLE
 #include "pair_confirm_console.h"
 #endif
+#if CONFIG_MUSE_UI_CHARM
+#include "muse_card.h"
+#endif
 #if CONFIG_MUSE_WASM_APPS
 #include "muse_apps.h"
 #endif
@@ -5203,6 +5206,15 @@ static cJSON *on_ws_command(
         char *url = json_strdup_string(params, "url");
         if (!url) return command_error("missing_param", "url is required");
         return queue_ws_control(WS_CONTROL_SET_VM, url);
+    }
+#endif
+#if CONFIG_MUSE_UI_CHARM
+    if (strcmp(command, "display.card") == 0) {
+        const char *wrong = muse_card_command(params);
+        if (wrong) return command_error("invalid_params", wrong);
+        cJSON *result = cJSON_CreateObject();
+        cJSON_AddBoolToObject(result, "ok", true);
+        return result;
     }
 #endif
 #if CONFIG_MUSE_WASM_APPS

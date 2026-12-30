@@ -33,6 +33,7 @@ if(NOT CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     message(FATAL_ERROR "The UI simulator requires GCC or Clang")
 endif()
 
+option(MUSE_SIM_APPS "Run the gadget's WebAssembly apps in the simulator" ON)
 include(FetchContent)
 # DOWNLOAD_EXTRACT_TIMESTAMP needs CMake 3.24+; pass it only there so
 # older CMake still configures and newer CMake stays warning-free.
@@ -254,7 +255,19 @@ add_executable(muse_simulator
     "${MUSE_SIM_AVATAR_SOURCE}"
 )
 
+# Commands' parameters and results, as in firmware. Its folder comes before compat, whose cJSON.h only names the type.
+FetchContent_Declare(
+    cjson
+    URL "https://github.com/DaveGamble/cJSON/archive/refs/tags/v1.7.19.tar.gz"
+    URL_HASH "SHA256=7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562"
+    SOURCE_SUBDIR none
+    ${_muse_extract_timestamp}
+)
+FetchContent_MakeAvailable(cjson)
+target_sources(muse_simulator PRIVATE "${cjson_SOURCE_DIR}/cJSON.c")
+
 target_include_directories(muse_simulator PRIVATE
+    "${cjson_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/compat"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -279,6 +292,7 @@ target_sources(muse_simulator PRIVATE
     "${MUSE_COMPONENT_DIR}/muse_turn_dot.c"
     "${MUSE_COMPONENT_DIR}/muse_home.c"
     "${MUSE_COMPONENT_DIR}/muse_charm.c"
+    "${MUSE_COMPONENT_DIR}/muse_card.c"
     "${MUSE_COMPONENT_DIR}/muse_charm_play.c"
     "${MUSE_COMPONENT_DIR}/muse_care.c"
     "${MUSE_COMPONENT_DIR}/fonts/muse_font_tag_18.c"
@@ -794,6 +808,14 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_charm_home.py"
                 "$<TARGET_FILE:muse_simulator>"
     )
+    if(MUSE_SIM_APPS)
+        add_test(
+            NAME muse_simulator_apps
+            COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_apps.py"
+                    "$<TARGET_FILE:muse_simulator>"
+        )
+    endif()
     set(MUSE_SIM_TEST_ENVIRONMENT
         "SDL_VIDEODRIVER=dummy"
         "SDL_AUDIODRIVER=dummy"
@@ -824,6 +846,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
     option(MUSE_SIM_SETTINGS_TEXT_HARNESS "Build the settings text/layout harness" ON)
     if(MUSE_SIM_SETTINGS_TEXT_HARNESS)
     set(muse_settings_includes
+        "${cjson_SOURCE_DIR}"
         "${MUSE_COMPONENT_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/include"   # mbedtls/platform_util.h: the simulator's stand-in
         "${MUSE_COMPONENT_DIR}/../muse_gadget_ble/include"
@@ -840,6 +863,8 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
         "${MUSE_COMPONENT_DIR}/muse_icons.c"
         "${MUSE_COMPONENT_DIR}/muse_home.c"
         "${MUSE_COMPONENT_DIR}/muse_charm.c"
+        "${MUSE_COMPONENT_DIR}/muse_card.c"
+        "${cjson_SOURCE_DIR}/cJSON.c"
     "${MUSE_COMPONENT_DIR}/muse_charm_play.c"
     "${MUSE_COMPONENT_DIR}/muse_care.c"
         "${MUSE_COMPONENT_DIR}/fonts/muse_font_tag_18.c"
@@ -848,13 +873,13 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
     )
     add_executable(muse_settings_text_test tests/settings_text_harness.c ${muse_settings_sources})
     target_include_directories(muse_settings_text_test PRIVATE
-        tests/settings_fakes compat ../tests/link_fakes ${muse_settings_includes}
+        "${cjson_SOURCE_DIR}" tests/settings_fakes compat ../tests/link_fakes ${muse_settings_includes}
     )
     target_compile_definitions(muse_settings_text_test PRIVATE _POSIX_C_SOURCE=200809L)
     add_executable(muse_settings_theme_test
         tests/settings_text_harness.c ${muse_settings_sources}
         "${MUSE_COMPONENT_DIR}/muse_theme.c" "${MUSE_COMPONENT_DIR}/muse_theme_policy.c" "${MUSE_COMPONENT_DIR}/muse_theme_lvgl.c")
-    target_include_directories(muse_settings_theme_test PRIVATE tests/settings_fakes compat ../tests/link_fakes ${muse_settings_includes})
+    target_include_directories(muse_settings_theme_test PRIVATE "${cjson_SOURCE_DIR}" tests/settings_fakes compat ../tests/link_fakes ${muse_settings_includes})
     target_compile_definitions(muse_settings_theme_test PRIVATE _POSIX_C_SOURCE=200809L CONFIG_MUSE_UI_THEME=1)
     target_compile_options(muse_settings_theme_test PRIVATE -Wall -Wextra -Wpedantic -ffunction-sections -fdata-sections)
     target_link_libraries(muse_settings_theme_test PRIVATE ${MUSE_SIM_LVGL_TARGET} ${MUSE_SIM_SDL_TARGET} Threads::Threads m)
@@ -1034,6 +1059,10 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
         endif()
     endforeach()
 
+endif()
+
+if(MUSE_SIM_APPS)
+    include(apps/apps.cmake)
 endif()
 
 message(STATUS "Muse simulator LVGL target: ${MUSE_SIM_LVGL_TARGET}")

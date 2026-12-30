@@ -19,8 +19,9 @@ pairing, over CoreBluetooth), then opens the simulator's charm window as that
 gadget: hold Talk and your Muse hears it, answers in the window and aloud, and
 its own picture is the character. Text typed in the terminal is sent too.
 
-Muse gets no commands to run here: unlike the Linux client, this gadget only
-offers its usage guide, so Muse can't reach the Mac's files or shell.
+Muse's commands here are the window's own: answer cards, and with Run apps on
+in its Settings, small apps in the firmware's sandbox (WebAssembly). Unlike the
+Linux client's, none reaches the Mac's files or shell.
 """
 
 from __future__ import annotations
@@ -28,7 +29,9 @@ from __future__ import annotations
 import argparse
 import array
 import asyncio
+import base64
 import colorsys
+import concurrent.futures
 import contextlib
 import email.utils
 import getpass
@@ -90,12 +93,27 @@ CLIP_PX, CLIP_FPS = 400, 24   # the animations' size, as the home shows them, an
 CARE = r"1( \d{1,4}){3}( [01]){2} \d{1,12}"   # the window's line for the charm's needs (muse_care.h)
 CHOICES = {"look": "auto|dark|light", "orientation": "[0-4]"}   # made in the window's Settings, kept for next time
 IDENTITY_PATH = "/api/gadget/identity"
-GUIDE = """# Charm preview
+# The board's own guide tells Muse about cards and apps; the Mac's charm has the same.
+_BOARD_GUIDE = (REPO / "esp32/devices/guides/muse-waveshare-s3-175c-charm.md").read_text(encoding="utf-8")
+GUIDE = f"""# Charm preview
 
-A preview of a small round-screen charm, in a window on the owner's Mac. The owner holds Talk and speaks, or types;
-replies show a few words at a time and are read aloud. Keep replies short and plain: no lists, tables or links.
-It has no commands besides this guide.
+A preview of a small round-screen charm (466x466), in a window on the owner's Mac. The owner holds Talk and speaks, or
+types; replies show a few words at a time and are read aloud. Keep replies short and plain: no lists, tables or links.
+
+## Answer{_BOARD_GUIDE.partition("## Answer")[2].partition("## Controls")[0]}## Controls
+
+- Hold Space or the character: talk. A click at the top shows the clock and the controls.
+- In an app, Esc leaves it, and so does holding Space for 2 seconds. Without one, Esc closes the window.
+- Settings: click the top, then the gear. Run apps is there.
+
+## Limits
+
+- Its commands only draw in that window. It can't reach the Mac's files or shell.
 """
+APP_GUIDE = REPO / "esp32/components/muse_apps/sdk/MUSE.md"
+APP_GUIDE_PATH = "workspace/gadgets/sdk/MUSE.md"   # among the Muse's own files
+VM_PART = 8 * 1024
+COMMAND_MARGIN_S = 30   # beyond a command's own time, so the firmware's answer comes first
 
 
 # ---- pairing ---------------------------------------------------------------
@@ -275,15 +293,19 @@ class Window:
                "MUSE_SIM_BRIDGE": str(self.folder), **self.env}
         self.log = open(self.folder / "window.log", "wb")
         self.proc = await asyncio.create_subprocess_exec(
-            *self.command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=self.log, env=env)
+            *self.command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=self.log, env=env,
+            limit=4 * 1024 * 1024)   # a command's answer is one line
 
     def set(self, **settings) -> None:
         for key, value in settings.items():
             if isinstance(value, bool):
                 value = str(value).lower()
-            line = f"{key}={' '.join(str(value).split())}\n"
-            if self.proc and self.proc.returncode is None and not self.proc.stdin.is_closing():
-                self.proc.stdin.write(line.encode()[:2000])
+            self.send(key, " ".join(str(value).split()).encode()[:1900].decode(errors="ignore"))
+
+    def send(self, key: str, line: str) -> None:
+        """One line, whole."""
+        if self.proc and self.proc.returncode is None and not self.proc.stdin.is_closing():
+            self.proc.stdin.write(f"{key}={line}\n".encode())
 
     async def events(self):
         while line := await self.proc.stdout.readline():
@@ -490,6 +512,8 @@ class Charm(Service):
     _kept = None
     as_device = False  # only what a charm on a real board does (--as-device)
     _told_away = False
+    _again = None      # set to connect anew
+    _guided = False    # the app guide is among the Muse's files
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -497,26 +521,35 @@ class Charm(Service):
         self._past = {}    # the last look's: name -> ETag
         self._past_until = 0.0
         self._videos = {}  # the ones a board plays: name -> the account's own file
+        self.vm_requests = {}   # the apps' own, under way: id -> task
 
     async def serve(self, session, vm, stop) -> Outcome:
         self._vm = vm
-        running = asyncio.ensure_future(session.run(stop))
+        self._again = asyncio.Event()
+        running, again = asyncio.ensure_future(session.run(stop)), asyncio.ensure_future(self._again.wait())
         live = asyncio.ensure_future(self._live(session))
         link = "connecting"
         try:
-            outcome = await running
+            await asyncio.wait({running, again}, return_when=asyncio.FIRST_COMPLETED)
+            outcome = await running if running.done() else Outcome.CLOSED
             link = "offline" if outcome is Outcome.UNREACHABLE else link
             return outcome
         finally:
-            for task in (live, self._turn, self._call_task):
+            for task in (live, again, self._turn, self._call_task):
                 if task is not None:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
             running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
             self.window.set(ready=False, link=link, call="unavailable", face="idle", caption="")
             if link == "offline" and not self._told_away:
                 self._told_away = True
                 print("Your Muse isn't answering; it may be asleep. Open the Muse app on your phone to wake it.", flush=True)
+
+    def connect_again(self) -> None:
+        """Run apps went on or off: Muse is told the commands only as a gadget connects."""
+        if self._again:
+            self._again.set()
 
     async def _live(self, session) -> None:
         await session.wait_registered(60)
@@ -537,6 +570,13 @@ class Charm(Service):
                 except Exception as exc:  # noqa: BLE001 - only a board misses it; tried again later
                     self._board_next = time.monotonic() + BOARD_RETRY_S
                     log.info("board animations: %s: %s", type(exc).__name__, exc)
+                try:
+                    if "app.run" in self.executor.specs() and not self._guided:
+                        self._guided = True   # tried once a run
+                        new = await board_clips.save_file(session, APP_GUIDE_PATH, APP_GUIDE.read_bytes())
+                        log.info("app guide: %s", "saved" if new else "already there")
+                except Exception as exc:  # noqa: BLE001 - Muse says it's missing if it needs it
+                    log.info("app guide: %s: %s", type(exc).__name__, exc)
             await asyncio.sleep(LOOK_S)
 
     async def restore(self) -> bool:
@@ -728,10 +768,47 @@ class Charm(Service):
                 self._save("care", rest)   # how fed, amused and rested the charm is
             elif event in CHOICES and re.fullmatch(CHOICES[event], rest):
                 self._save(f"choice-{event}", rest)
+            elif event == "commands":
+                self.executor.offer(rest)
+            elif event == "result":
+                self.executor.answered(rest)
+            elif event == "apps":
+                with contextlib.suppress(OSError):
+                    on = config.state_dir() / "apps-on"
+                    on.touch() if rest == "1" else on.unlink(missing_ok=True)
+            elif event == "vm":
+                number, verb, path, body, headers = rest.split(" ", 4)
+                task = asyncio.ensure_future(self._for_app(number, verb, path, json.loads(headers), body))
+                self.vm_requests[number] = task
+                task.add_done_callback(lambda _, number=number: self.vm_requests.pop(number, None))
+            elif event == "vmcancel":
+                if rest in self.vm_requests:
+                    self.vm_requests[rest].cancel()
             elif event == "error":
                 log.info("window: %s", rest)
                 print("Window: " + rest)
         self.stop()
+
+    async def _for_app(self, number: str, verb: str, path: str, headers: list, body: str) -> None:
+        """A request the app engine makes of the Muse's VM, as a board makes it over its own connection: an app's file,
+        its saved state, the chat. The answer goes back in parts; the last says so, whatever happened."""
+        def give(status: int, end: bool, data: bytes = b"") -> None:
+            self.window.send("vmreply", f"{number} {status} {int(end)} {base64.b64encode(data).decode() or '-'}")
+        try:
+            session = self._routable()
+            if session is None:
+                raise ConnectionError("not connected")
+            sent = b"" if body == "-" else base64.b64decode(body, validate=True)
+            async with session.stream_http(verb, path, sent, headers=[
+                    Header(k, v) for k, v in zip(headers[::2], headers[1::2])], max_buffer_bytes=2 * 1024 * 1024) as stream:
+                give(stream.status, False)
+                async for chunk in stream:
+                    for at in range(0, len(chunk), VM_PART):
+                        give(0, False, chunk[at:at + VM_PART])
+            give(0, True)
+        except Exception as exc:  # noqa: BLE001 - the app hears that it failed
+            log.info("an app's request: %s", type(exc).__name__)
+            give(-1, True)
 
     @staticmethod
     def _save(name: str, line: str) -> None:
@@ -936,21 +1013,73 @@ class Charm(Service):
                 player.kill()
 
 
-class NoCommands:
-    """The executor: Muse gets nothing to run on this Mac."""
+class WindowCommands:
+    """The executor: Muse's commands go to the window, which runs the firmware's own. Nothing else can run."""
+
+    def __init__(self) -> None:
+        self.offered: dict = {}
+        self.window, self.loop, self.changed = None, None, None
+        self.ready = asyncio.Event()   # the window said what it offers
+        self._waiting: dict[int, asyncio.Future] = {}
+        self._last = 0
 
     def specs(self, **_) -> dict:
-        return {}
+        return self.offered
 
     def run(self, name, params, timeout_ms=None) -> dict:
-        return {"ok": False, "error": "this device runs no commands"}
+        """On a worker thread."""
+        if name not in self.offered:
+            return {"ok": False, "error": "this device has no such command"}
+        asked = asyncio.run_coroutine_threadsafe(self.ask(name, params), self.loop)
+        try:
+            return asked.result((self.offered[name].get("timeout_ms") or 60000) / 1000 + COMMAND_MARGIN_S)
+        except concurrent.futures.TimeoutError:
+            asked.cancel()
+            return {"ok": False, "error": "the charm's window didn't answer"}
+
+    async def ask(self, name: str, params) -> dict:
+        self._last = number = self._last + 1
+        self._waiting[number] = asyncio.get_running_loop().create_future()
+        self.window.send("command", f"{number} {name} {json.dumps(params if isinstance(params, dict) else {})}")
+        try:
+            return await self._waiting[number]
+        finally:
+            del self._waiting[number]
+
+    def answered(self, line: str) -> None:
+        number, _, result = line.partition(" ")
+        waiting = self._waiting.get(int(number))
+        if waiting and not waiting.done():
+            waiting.set_result(json.loads(result))
+
+    def offer(self, line: str) -> None:
+        offered = json.loads(line)
+        changed, self.offered = self.ready.is_set() and offered != self.offered, offered
+        self.ready.set()
+        if changed and self.changed:
+            self.changed()   # Muse hears of them as the gadget connects
+
+
+def apps_folder() -> Path:
+    """What Muse installed, and the apps' own files: the simulator's apps and files partitions."""
+    return config.state_dir() / "apps"
+
+
+def apps_on() -> bool:
+    """Run apps, as the owner left it in the window's Settings."""
+    return (config.state_dir() / "apps-on").exists()
 
 
 async def run_charm(window: Window, face: Path | None, as_device: bool = False) -> None:
-    charm = Charm(identity=identity.load_or_create(), executor=NoCommands(), sdk_token=config.sdk_token(),
+    commands = WindowCommands()
+    commands.window, commands.loop = window, asyncio.get_running_loop()
+    charm = Charm(identity=identity.load_or_create(), executor=commands, sdk_token=config.sdk_token(),
                   display_name="Charm preview", model_id="charm-preview", model_name="Charm preview (Mac)",
                   guide=GUIDE)
     charm.window, charm.as_device = window, as_device
+    commands.changed = charm.connect_again
+    window.env.update(MUSE_SIM_APPS=str(apps_folder()), MUSE_SIM_APPS_ON=str(int(apps_on())),
+                      MUSE_SIM_NODE=charm.identity.node_id)
     await window.open()
     window.set(date=time.strftime("%Y-%m-%d"), clock=time.strftime("%H:%M"), battery=100, usb=False, wifi="connected", ble="connected",
                paired=True, link="connecting", call="unavailable")
@@ -980,9 +1109,11 @@ async def run_charm(window: Window, face: Path | None, as_device: bool = False) 
 
     ticking, screen = asyncio.ensure_future(clock()), asyncio.ensure_future(charm.run_window())
     try:
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(commands.ready.wait(), 10)
         await charm.run()
     finally:
-        for task in (ticking, screen):
+        for task in (ticking, screen, *charm.vm_requests.values()):
             task.cancel()
         await window.close()
 
@@ -1028,6 +1159,8 @@ def main() -> int:
         Kept().forget()
         for name in ("care", *(f"choice-{choice}" for choice in CHOICES)):
             (config.state_dir() / name).unlink(missing_ok=True)
+        (config.state_dir() / "apps-on").unlink(missing_ok=True)
+        shutil.rmtree(apps_folder(), ignore_errors=True)
         (config.state_dir() / config.SDK_TOKEN_FILE).unlink(missing_ok=True)
         print("Forgotten on this Mac. Remove the device in the Muse app too (Settings > Devices).")
         return 0

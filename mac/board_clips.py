@@ -85,14 +85,31 @@ async def save(session, path: str, pack: bytes) -> bool:
                     break
     if have[:HEADER] == pack[:HEADER]:   # its length, content CRC and picture
         return False
+    await upload(session, path, pack)
+    return True
+
+
+async def save_file(session, path: str, data: bytes) -> bool:
+    """Puts a small file among the Muse's own, at this path; False when it's there already, the same."""
+    from musegadget.noise import Header
+    async with session.stream_http("GET", f"/fs/raw/{path}", headers=[Header("Range", f"bytes=0-{len(data)}")],
+                                   max_buffer_bytes=2 * 1024 * 1024) as stream:
+        have = b"".join([chunk async for chunk in stream]) if stream.status in (200, 206) else None
+    if have == data:
+        return False
+    await upload(session, path, data)
+    return True
+
+
+async def upload(session, path: str, pack: bytes) -> None:
+    from musegadget.noise import Header
     mark = "muse-charm-" + hashlib.sha256(pack).hexdigest()[:32]   # one is at most 70 characters
     fields = "".join(f'--{mark}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
                      for name, value in (("path", path), ("overwrite", "true"), ("create_parent", "true")))
-    body = (fields + f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="animations.mav"\r\n'
+    body = (fields + f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="{path.rpartition("/")[2]}"\r\n'
             "Content-Type: application/octet-stream\r\n\r\n").encode() + pack + f"\r\n--{mark}--\r\n".encode()
     reply = await session.request("POST", "/fs/upload", body, timeout=120,
                                   headers=session._http_headers([Header(
                                       "content-type", f"multipart/form-data; boundary={mark}")]))
     if not reply["ok"]:
         raise ConnectionError(f"HTTP {reply['status']}")
-    return True

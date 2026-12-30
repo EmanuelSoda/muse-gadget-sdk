@@ -15,6 +15,9 @@
  */
 
 #include "sim_board.h"
+#if CONFIG_MUSE_WASM_APPS
+#include "sim_apps.h"
+#endif
 #include "sim_platform.h"
 #include "muse_charm.h"
 #include "muse_home.h"
@@ -60,11 +63,17 @@ static lv_display_t *sim_display_start(lv_indev_t **touch)
 static bool sim_display_lock(int timeout_ms)
 {
     (void)timeout_ms;
+#if CONFIG_MUSE_WASM_APPS
+    sim_apps_lock();   /* an app draws from its own thread */
+#endif
     return true;
 }
 
 static void sim_display_unlock(void)
 {
+#if CONFIG_MUSE_WASM_APPS
+    sim_apps_unlock();
+#endif
 }
 
 static void sim_set_brightness(int pct)

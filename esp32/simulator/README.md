@@ -77,6 +77,14 @@ cache. Installing SDL2 with Homebrew is optional.
 Add `-DMUSE_SIM_EMOJI=ON` to show emoji in captions, as the firmware's
 `CONFIG_MUSE_EMOJI` does.
 
+## Apps and cards
+
+`MUSE_SIM_APPS=DIR` keeps the gadget's apps in `DIR` and runs them with the firmware's
+own runtime (`apps/`), once Run apps is on in Settings; `MUSE_SIM_APPS_ON=1` starts with
+it on. Without `DIR` the switch stays off. Over the bridge, `command=ID NAME JSON` runs a
+gadget command and prints `@result ID JSON`; `card=JSON` shows `display.card`'s card.
+`-DMUSE_SIM_APPS=OFF` builds without the runtime.
+
 ## Automated tests
 
 After the normal build, run the deterministic headless tests with:

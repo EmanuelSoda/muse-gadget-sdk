@@ -141,6 +141,7 @@ void muse_charm_daylight(void);
 
 /* The color of the sound wave, the tag and the thinking arc. */
 void muse_charm_accent_set(uint32_t rgb);
+uint32_t muse_charm_accent(void);
 
 /* The character's own animations, where the caller has them: n pictures of
  * w x h (RGB565), one after another, ms apart, black around the character,
@@ -172,7 +173,8 @@ typedef enum {
     CHARM_AT_REST,      /* large, alone */
     CHARM_AT_TALK,      /* beside the sound wave */
     CHARM_AT_CONTROLS,  /* under the clock */
-    CHARM_AT_REPLY      /* under the reply's page */
+    CHARM_AT_REPLY,     /* under the reply's page */
+    CHARM_AT_CARD       /* under a full card (muse_card.h) */
 } charm_place_t;
 
 /* The placed picture, moving (LVGL's task). muse_charm_live takes a copy to
@@ -258,7 +260,7 @@ static inline void muse_charm_place(uint16_t *s, uint8_t *m, uint16_t *d, int w,
     (void)s; (void)m; (void)d; (void)w; (void)h;
 }
 static inline uint16_t *muse_charm_live(const uint16_t *r) { (void)r; return NULL; }
-typedef enum { CHARM_AT_REST, CHARM_AT_TALK, CHARM_AT_CONTROLS, CHARM_AT_REPLY } charm_place_t;
+typedef enum { CHARM_AT_REST, CHARM_AT_TALK, CHARM_AT_CONTROLS, CHARM_AT_REPLY, CHARM_AT_CARD } charm_place_t;
 typedef enum { CHARM_CALM, CHARM_DIZZY, CHARM_NAPPING } charm_react_t;
 static inline charm_react_t muse_charm_reacting(uint32_t *ms) { (void)ms; return CHARM_CALM; }
 static inline int muse_charm_sway(void) { return 0; }

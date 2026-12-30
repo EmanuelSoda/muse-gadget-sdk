@@ -51,6 +51,7 @@
 #include "freertos/task.h"
 #include "mbedtls/md.h"
 #include "muse_apps_flash.h"
+#include "muse_settings.h"
 #include "nvs.h"
 #include "muse_apps_priv.h"
 #if CONFIG_MUSE_AVATAR_SYNC || CONFIG_MUSE_PIXEL_AVATAR
@@ -60,7 +61,11 @@
 static const char *TAG = "muse_apps_store";
 
 #define LABEL "apps"
-#define ROOT "/apps"
+#ifndef MUSE_APPS_ROOT   /* the simulator's: folders beside each other */
+#define MUSE_APPS_ROOT "/apps"
+#define MUSE_APPS_FILES_ROOT "/files"
+#endif
+#define ROOT MUSE_APPS_ROOT
 #define APP_MAX_BYTES (256 * 1024)
 #define FETCH_TIMEOUT_MS 30000
 #define TASK_STACK_BYTES 8192
@@ -75,7 +80,7 @@ static const char *TAG = "muse_apps_store";
 #define QUEUE_LEN 4
 
 #define FILES_LABEL "files"
-#define FILES_ROOT "/files"
+#define FILES_ROOT MUSE_APPS_FILES_ROOT
 #define FILE_MAX_BYTES (3 * 1024 * 1024)
 #define FILE_TIMEOUT_MS 240000        // a 3 MB file takes about a minute over Link
 #define FILE_SLACK 8192               // LittleFS's own blocks for a file
@@ -239,6 +244,13 @@ static void module_path(const char *path, char *out, size_t cap) {
     }
 }
 
+// Run apps went off while this waited or downloaded: nothing more is kept or opened.
+static bool turned_off(const st_req_t *r) {
+    if (muse_settings_apps_on()) return false;
+    muse_apps_reply(&r->o, muse_apps_error("refused", "Run apps is off in Settings"));
+    return true;
+}
+
 static void install(const st_req_t *r) {
     char err[160] = "";
     uint8_t *data = r->bytes;
@@ -247,6 +259,10 @@ static void install(const st_req_t *r) {
     module_path(r->path, file, sizeof(file));
     if (!data && !muse_apps_vm_file_read(file, APP_MAX_BYTES, FETCH_TIMEOUT_MS, &data, &len, err, sizeof(err))) {
         muse_apps_reply(&r->o, muse_apps_error("fetch_failed", err));
+        return;
+    }
+    if (turned_off(r)) {
+        free(data);
         return;
     }
     // What the request leaves out comes from the app's manifest.
@@ -404,6 +420,10 @@ static void file_put(const st_req_t *r) {
                 mbedtls_md_free(&sink.md);
                 muse_apps_flash_abort(tmp);
                 muse_apps_reply(&r->o, muse_apps_error("unpaired", "the gadget was unpaired"));
+                return;
+            } else if (turned_off(r)) {
+                mbedtls_md_free(&sink.md);
+                muse_apps_flash_abort(tmp);
                 return;
             } else {
                 code = muse_apps_flash_commit(FILES_ROOT, r->file, tmp, &replaced, err, sizeof(err));

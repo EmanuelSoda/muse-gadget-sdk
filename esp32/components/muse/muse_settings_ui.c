@@ -255,7 +255,7 @@ static uint32_t tint_of(const char *name, uint32_t otherwise)
         { "Talk", CHARM_YELLOW },     { "Chat", CHARM_BLUE },      { "Battery", CHARM_GREEN },
         { "Bluetooth", CHARM_BLUE },  { "Wi-Fi", CHARM_BLUE },     { "Muse", CHARM_PINK },
         { "Phone camera", CHARM_PINK }, { "About", CHARM_DIM },    { "Power off", CHARM_RED },
-        { "Restart", CHARM_YELLOW },  { "Developer", CHARM_DIM },
+        { "Restart", CHARM_YELLOW },  { "Developer", CHARM_DIM },   { "Apps", CHARM_PINK },
         { "Appearance", CHARM_NIGHT },
     };
     for (size_t i = 0; i < sizeof(TINTS) / sizeof(TINTS[0]); i++) {
@@ -4281,9 +4281,14 @@ static void on_apps(lv_event_t *e)
     muse_app_view_home();
 }
 
+static lv_obj_t *s_apps_sw, *s_apps_row;
+
 static void on_apps_sw(lv_event_t *e)
 {
-    muse_settings_set_apps_on(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));   /* restarts */
+    lv_obj_t *sw = lv_event_get_target(e);
+    muse_settings_set_apps_on(lv_obj_has_state(sw, LV_STATE_CHECKED));   /* restarts, but in the simulator */
+    lv_obj_set_state(sw, LV_STATE_CHECKED, muse_settings_apps_on());
+    lv_obj_set_flag(s_apps_row, LV_OBJ_FLAG_HIDDEN, !muse_settings_apps_on());
 }
 #endif
 
@@ -4349,10 +4354,9 @@ static void build_home(lv_obj_t *tile)
 #endif
     icon_row(list, MUSE_ICON_HOME, "Muse", &s_home_muse, on_nav, (void *)&MUSE);
 #if CONFIG_MUSE_APP_VIEW
-    switch_row(list, "Run apps", muse_settings_apps_on(), on_apps_sw);
-    if (muse_settings_apps_on()) {
-        row(list, LV_SYMBOL_LIST, "Apps", NULL, on_apps, NULL);
-    }
+    s_apps_sw = switch_row(list, "Run apps", muse_settings_apps_on(), on_apps_sw);
+    s_apps_row = row(list, LV_SYMBOL_LIST, "Apps", NULL, on_apps, NULL);
+    lv_obj_set_flag(s_apps_row, LV_OBJ_FLAG_HIDDEN, !muse_settings_apps_on());
 #endif
 #if CONFIG_MUSE_VIDEO
     if (muse_video_supported()) {
@@ -4720,6 +4724,10 @@ void muse_settings_ui_go_home(void)
  * (the bench's tap=set.<name>, the simulator's press=<name>). */
 static lv_obj_t *named(const char *what)
 {
+#if CONFIG_MUSE_APP_VIEW
+    if (!strcmp(what, "apps.on")) return s_apps_sw;
+    if (!strcmp(what, "apps")) return s_apps_row;
+#endif
     if (!strncmp(what, "rot.", 4)) {   /* Display > Rotation: its rows rot.0-rot.3, and the popup's rot.confirm */
         if (!strcmp(what + 4, "confirm")) return s_rot_btn_lbl ? lv_obj_get_parent(s_rot_btn_lbl) : NULL;
         int i = what[4] - '0';

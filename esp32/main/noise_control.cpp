@@ -79,6 +79,9 @@ extern "C" {
 #if CONFIG_MUSE_ENABLED
 extern "C" {
 #include "muse_state.h"
+#if CONFIG_MUSE_UI_CHARM
+#include "muse_card.h"
+#endif
 }
 #endif
 }
@@ -2492,6 +2495,9 @@ static char *build_register_json(void) {
                     sound_required, nullptr);
         cJSON_AddNumberToObject(cJSON_GetObjectItem(commands, "sound.play"), "timeout_ms", 60000);
     }
+#endif
+#if CONFIG_MUSE_UI_CHARM
+    muse_card_advertise(commands);   // display.card
 #endif
 #if CONFIG_MUSE_WASM_APPS
     muse_apps_advertise(commands);   // app.run and app.stop
