@@ -271,7 +271,7 @@ class Window:
         self.proc = None
 
     async def open(self) -> None:
-        env = {**os.environ, "MUSE_SIM_BOARD": "stopwatch", "MUSE_SIM_UI": "charm",
+        env = {**os.environ, "MUSE_SIM_BOARD": "w175", "MUSE_SIM_UI": "charm",
                "MUSE_SIM_BRIDGE": str(self.folder), **self.env}
         self.log = open(self.folder / "window.log", "wb")
         self.proc = await asyncio.create_subprocess_exec(
@@ -997,7 +997,7 @@ def demo(simulator: Path, face: Path | None) -> int:
             lines += [f"avatar_face={face}", "avatar_face.pick=avatar"]
         scenario.write_text("\n".join(lines) + "\n")
         print("Hold Space or the character to talk; a tap shows the clock and the controls. Esc quits.")
-        env = {**os.environ, "MUSE_SIM_DEMO": "1", "MUSE_SIM_BOARD": "stopwatch", "MUSE_SIM_UI": "charm"}
+        env = {**os.environ, "MUSE_SIM_DEMO": "1", "MUSE_SIM_BOARD": "w175", "MUSE_SIM_UI": "charm"}
         return subprocess.run([str(simulator), "--scenario", str(scenario)], env=env).returncode
 
 

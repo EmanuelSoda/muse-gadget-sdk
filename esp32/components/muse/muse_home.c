@@ -88,6 +88,8 @@ static lv_obj_t *s_root;        /* everything here, to hide under a reply's page
 static lv_obj_t *s_batt, *s_batt_fill, *s_batt_nub;
 static lv_obj_t *s_bolt;   /* the charging bolt while external power is connected */
 static lv_obj_t *s_time, *s_line, *s_name;
+static lv_obj_t *s_gear, *s_to_settings;   /* the charm home's way to Settings: beside the date, and the clock with it */
+static uint32_t s_settings_at;             /* since when it shows */
 static lv_obj_t *s_hold;
 static lv_obj_t *s_spk, *s_spk_icon;
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
@@ -561,10 +563,33 @@ static void happy_tap(void)
     }
 }
 
+/* A tap on the clock, the date or the gear while they show. */
+static void open_settings(void)
+{
+    if (lv_tick_elaps(s_settings_at) >= 400) {   /* not the second tap of two that brought the clock */
+        s_open_at = lv_tick_get() - CHARM_OPEN_MS;
+        muse_ui_goto("settings");
+    }
+}
+
+static void on_settings(lv_event_t *e)
+{
+    (void)e;
+    open_settings();
+}
+
 /* A tap on the charm home: on the character it is the character's (muse_charm_play.c), beside it the clock and the
  * controls come up. */
 static void charm_tap(lv_point_t p)
 {
+    if (s_to_settings && !lv_obj_has_flag(s_to_settings, LV_OBJ_FLAG_HIDDEN)) {   /* the hold region is over it */
+        lv_area_t a;
+        lv_obj_get_coords(s_to_settings, &a);
+        if (p.x >= a.x1 && p.x <= a.x2 && p.y >= a.y1 && p.y <= a.y2) {
+            open_settings();
+            return;
+        }
+    }
     bool idle = muse_state_mode(NULL) == MUSE_MODE_IDLE && s_token && !s_locked && !muse_voice_in_call();
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
     idle = idle && !muse_call_active();
@@ -1068,6 +1093,19 @@ static void build_charm(const muse_home_geom_t *g)
     lv_label_set_long_mode(s_title, LV_LABEL_LONG_MODE_DOTS);
     lv_label_set_text(s_title, "");
 
+    s_gear = lv_label_create(s_root);
+    lv_obj_set_style_text_font(s_gear, &lv_font_montserrat_20, 0);
+    muse_theme_set_style_text_color(s_gear, lv_color_hex(CHARM_TEXT), 0);
+    lv_label_set_text(s_gear, LV_SYMBOL_SETTINGS);
+    lv_obj_add_flag(s_gear, LV_OBJ_FLAG_HIDDEN);
+    s_to_settings = lv_obj_create(s_root);
+    lv_obj_remove_style_all(s_to_settings);
+    lv_obj_set_size(s_to_settings, 200, 124);   /* between the controls */
+    lv_obj_align(s_to_settings, LV_ALIGN_TOP_MID, 0, 44);
+    lv_obj_remove_flag(s_to_settings, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_to_settings, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_to_settings, on_settings, LV_EVENT_SHORT_CLICKED, NULL);
+
     int talk, speaker;
     charm_degs(0, &talk, &speaker);
     if (muse_board->audio_init || muse_board->mic_init) {
@@ -1112,7 +1150,7 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(s_root, on_home_tap, LV_EVENT_SHORT_CLICKED, NULL);
 
-    s_talk = s_title = s_top = NULL;
+    s_talk = s_title = s_top = s_gear = s_to_settings = NULL;
     muse_charm_rims_reset();
     s_listening = false;
     s_open_at = lv_tick_get();   /* shown at first, to be known */
@@ -1484,6 +1522,17 @@ static void charm_layout(void)
     show(s_title, title && !s_listening);
     show(s_time, s_open && !title && !s_listening && !care);
     show(s_line, (s_open || title || care) && !s_listening);
+    bool settings = controls && !s_listening && !call;
+    if (settings && s_gear && lv_obj_has_flag(s_gear, LV_OBJ_FLAG_HIDDEN)) s_settings_at = lv_tick_get();
+    show(s_gear, settings);
+    show(s_to_settings, settings);
+    /* The line and the gear centered as one. */
+    lv_point_t text = { 0, 0 };
+    lv_text_get_size(&text, lv_label_get_text(s_line), lv_obj_get_style_text_font(s_line, 0), 0, 0, LV_COORD_MAX,
+                     LV_TEXT_FLAG_NONE);
+    int w = text.x < 196 ? text.x : 196, aside = settings ? (w ? 14 : 0) : 0;
+    if (lv_obj_get_style_translate_x(s_line, 0) != -aside) lv_obj_set_style_translate_x(s_line, -aside, 0);
+    if (settings) lv_obj_align_to(s_gear, s_line, LV_ALIGN_CENTER, w ? w / 2 + 18 : 0, w ? 0 : 20);
     muse_power_t p = muse_state_power();
     show(s_top, !s_listening && !care && (s_open || (p.battery_pct >= 0 && p.battery_pct <= LOW_BATTERY_WARN)));
     show(s_talk, controls && !call);
