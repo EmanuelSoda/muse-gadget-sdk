@@ -112,6 +112,8 @@ static void usage(FILE *out, const char *argv0)
             "                      firmware draws it; Settings > Watch face appears)\n"
             "  clip.idle|talk|work|wave=W H N MS FILE, or none (the charm home's animations: raw RGB565)\n"
             "  accent=RRGGBB      (the charm home's color)\n"
+            "  shake=1            (the gadget is shaken; in the window: K, or drag it to and fro)\n"
+            "  care=1 FOOD FUN REST NAPPING KNOWN SECONDS   (the charm's needs, 0-1000: muse_care.h)\n"
             "  avatar_face.pick=avatar|pixel  avatar_face.size=large|small (that page's state)\n"
             "  press=NAME         (a tap on a named control: about.fw, developer, dev.switch,\n"
             "                      dev.tests, tests.vibration, vib.pulse<MS>, vib.<preset>,\n"
@@ -174,7 +176,7 @@ static void render_for(uint32_t duration_ms, bool real_time)
 /* clip.NAME=W H N MS FILE (or none): the charm home's animation, N pictures of raw RGB565 (muse_charm_clip_set). */
 static bool load_clip(const char *name, const char *value)
 {
-    static const char *const NAMES[CHARM_CLIPS] = { "idle", "talk", "work", "wave" };
+    static const char *const NAMES[CHARM_CLIPS] = { "idle", "talk", "work", "wave", "play", "cheer" };
     static struct { void *at; size_t len; } loaded[CHARM_CLIPS];
     int kind = 0, path = 0;
     while (kind < CHARM_CLIPS && strcmp(name, NAMES[kind])) kind++;
@@ -1070,6 +1072,13 @@ static bool apply_setting(const char *key, const char *value, bool real_time)
     if (!strncmp(key, "clip.", 5)) {
         return load_clip(key + 5, value);
     }
+    if (!strcmp(key, "shake")) {
+        muse_charm_shaken();
+        return true;
+    }
+    if (!strcmp(key, "care")) {
+        return muse_charm_care_set(value);
+    }
     if (!strcmp(key, "accent")) {
         muse_charm_accent_set((uint32_t)strtoul(value, NULL, 16));
         return true;
@@ -1267,11 +1276,44 @@ static bool run_scenario(const char *path, bool real_time)
     return ok;
 }
 
+/* The window dragged to and fro fast is the gadget shaken: four turns back, each within 0.4 s and at least 24 points. */
+static void window_moved(int x, int y, uint32_t now)
+{
+    static int at[2], from[2], way[2], turns;
+    static uint32_t turned, seen;
+    int to[2] = { x, y };
+    if (now - seen > 400) {
+        turns = 0;
+        for (int i = 0; i < 2; i++) at[i] = from[i] = to[i], way[i] = 0;
+    }
+    seen = now;
+    for (int i = 0; i < 2; i++) {
+        int d = to[i] - at[i];
+        if (d && way[i] && (d > 0) != (way[i] > 0)) from[i] = at[i];   /* turning: measured from here */
+        if (d) way[i] = d;
+        at[i] = to[i];
+        static int gone[2];
+        if (abs(to[i] - from[i]) >= 24 && (to[i] > from[i] ? 1 : -1) != gone[i]) {
+            gone[i] = to[i] > from[i] ? 1 : -1;
+            turns = now - turned < 400 ? turns + 1 : 1;
+            turned = now;
+            if (turns >= 4) {
+                turns = 0;
+                muse_charm_shaken();
+            }
+        }
+    }
+}
+
 static int event_watch(void *userdata, SDL_Event *event)
 {
     (void)userdata;
     if (event->type == SDL_QUIT) {
         s_quit = 1;
+        return 1;
+    }
+    if (s_ready && event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_MOVED) {
+        window_moved(event->window.data1, event->window.data2, SDL_GetTicks());
         return 1;
     }
     if (!s_ready || (event->type != SDL_KEYDOWN && event->type != SDL_KEYUP)) {
@@ -1316,6 +1358,8 @@ static int event_watch(void *userdata, SDL_Event *event)
     } else if (down && key == SDLK_LEFTBRACKET) {
         s_progress = s_progress > 0.1f ? s_progress - 0.1f : 0.0f;
         muse_state_set_progress(s_progress);
+    } else if (down && key == SDLK_k) {
+        muse_charm_shaken();
     } else if (down && key == SDLK_s) {
         muse_state_set_asleep(!muse_state_asleep());
     } else if (down && key == SDLK_p) {
@@ -1475,6 +1519,12 @@ static void bridge_tick(const char *dir)
     if (talking && s_mic_dev) {
         mic_pull();
     }
+    static bool refused;
+    if (down && !refused && !talking && !s_bridge_ready) {   /* not connected: say so, whatever was held */
+        muse_state_set_caption("%s", "Open Muse app");
+        printf("@away\n");
+    }
+    refused = down;
     if (down != talking && (talking || (s_bridge_ready && !muse_call_active()))) {
         talking = down;
         bridge_talk(dir, down);
@@ -1482,6 +1532,9 @@ static void bridge_tick(const char *dir)
     static bool calling;
     if (muse_call_active() != calling) {
         calling = !calling;
+#if CONFIG_MUSE_WASM_APPS
+        if (calling) muse_app_view_preempt(MUSE_APP_STOP_CALL);   /* as muse_voice_call.cpp does */
+#endif
         printf("@call %d\n", calling);
     }
     if (muse_settings_speaker_on() != sound) {

@@ -21,7 +21,8 @@ limitations under the License.
 </p>
 
 A round charm that shows your Muse's character, listens while you hold it, and
-answers aloud. It runs in a window on your Mac.
+answers aloud. Pat it, shake it, feed it, play with it or put it to bed. It runs in
+a window on your Mac.
 
 > [!IMPORTANT]
 > **You get your own Muse.** The charm signs in to your Muse account and

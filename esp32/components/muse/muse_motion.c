@@ -24,6 +24,9 @@
 #if CONFIG_MUSE_SOUND_PLAY
 #include "muse_voice.h"   /* face-down quiet stops a waiting sound */
 #endif
+#if CONFIG_MUSE_UI_CHARM
+#include "muse_charm.h"   /* the character feels a shake */
+#endif
 #include "esp_log.h"
 #include <stdatomic.h>
 #include <stdio.h>
@@ -51,6 +54,9 @@ bool muse_motion_active(void) { return atomic_load(&s_active); }
 bool muse_motion_quiet(void) { return atomic_load(&s_quiet); }
 uint32_t muse_motion_poll_ms(void)
 {
+#if CONFIG_MUSE_UI_CHARM
+    if (!muse_state_asleep()) return 50;   /* a shake needs them this close */
+#endif
     return muse_settings_lift_wake() ? 50 : muse_state_asleep() ? 250 : 100;
 }
 
@@ -98,6 +104,9 @@ bool muse_motion_tick(uint32_t now)
     s_auto_asked = turning;
     wanted |= !asleep && turning;
 #endif
+#if CONFIG_MUSE_UI_CHARM
+    wanted |= !asleep;
+#endif
     if (wanted != s_requested || retry) {
         s_requested = wanted;
         clear_state();
@@ -128,6 +137,12 @@ bool muse_motion_tick(uint32_t now)
     atomic_store(&s_z, a.z);
 #if CONFIG_MUSE_SCREEN_ROTATION
     atomic_store(&s_edge, muse_stable_edge(&s_tilt, muse_up_edge(a.x, a.y, a.z), now));
+#endif
+#if CONFIG_MUSE_UI_CHARM
+    static muse_shake_t shake;
+    if (!asleep && muse_shake_update(&shake, a, now)) {
+        muse_charm_shaken();
+    }
 #endif
     bool wake = muse_motion_update(&s_core, a, now);
     atomic_store(&s_pose, s_core.pose);

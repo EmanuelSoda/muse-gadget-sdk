@@ -101,7 +101,7 @@ if(CONFIG_MUSE_ENABLED)
         if(CONFIG_MUSE_GADGET_BLE_AUDIO)
             list(APPEND srcs "muse_icons.c")
         endif()
-        list(APPEND srcs "muse_home.c" "muse_charm.c" "muse_card.c" "fonts/muse_font_tag_18.c" "muse_type.c" "muse_touch.c"
+        list(APPEND srcs "muse_home.c" "muse_charm.c" "muse_charm_play.c" "muse_care.c" "muse_card.c" "fonts/muse_font_tag_18.c" "muse_type.c" "muse_touch.c"
                          "muse_options_ui.c" "muse_menu.c" "muse_settings_ui.c" "muse_keypad.c")
         if(CONFIG_MUSE_GADGET_BLE_AUDIO)
             list(APPEND srcs "muse_passcode_ui.c")

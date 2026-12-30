@@ -18,6 +18,7 @@
 #include "sim_services.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "muse_console.h"
@@ -336,6 +337,20 @@ bool muse_console_write(const void *buf, size_t n)
         return true;
     }
     return buf && fwrite(buf, 1, n, stdout) == n && fflush(stdout) == 0;
+}
+
+/* The charm's needs live as long as the run; a program behind the window (MUSE_SIM_BRIDGE) keeps them. */
+void muse_settings_care(char *out, size_t size)
+{
+    if (size) out[0] = '\0';
+}
+
+void muse_settings_set_care(const char *line)
+{
+    if (getenv("MUSE_SIM_BRIDGE")) {
+        printf("@care %s\n", line);
+        fflush(stdout);
+    }
 }
 
 static bool s_touch_talk;

@@ -57,7 +57,7 @@ os.environ.setdefault("MUSEGADGET_STATE_DIR", str(STATE))
 sys.path[:0] = [str(REPO / "linux/src"), str(HERE)]
 
 import board_clips  # noqa: E402
-from musegadget import __version__, config, identity, muse_api, pair, server_hosts, tls  # noqa: E402
+from musegadget import service, __version__, config, identity, muse_api, pair, server_hosts, tls  # noqa: E402
 from musegadget.ble_framing import CHUNK_STAGGER_S, MAX_PACKET_BYTES  # noqa: E402
 from musegadget.ble_setup import BluetoothUnavailable  # noqa: E402
 from musegadget.link_client import DeviceDescription, LinkSession, Outcome  # noqa: E402
@@ -70,6 +70,7 @@ from musegadget.voice_call import (  # noqa: E402
     TRANSPORT_READY_TIMEOUT_S, TranscriptDone, VoiceCall, pcm_rms)
 
 log = logging.getLogger("charm")
+service.BACKOFF_MAX_S = 10.0   # someone is looking at the window: not a minute between tries
 
 TOKEN_PAGE = "https://gadgets.muse.ai/settings/sdk-tokens"
 PANEL = 466
@@ -86,6 +87,7 @@ BOARD_WAIT_S = 600        # for a new look's last video, before a board gets the
 BOARD_RETRY_S = 300       # after animations for a board that couldn't be made or saved
 LOOK_LATE_S = 3600        # a new look's videos are made by then
 CLIP_PX, CLIP_FPS = 400, 24   # the animations' size, as the home shows them, and speed
+CARE = r"1( \d{1,4}){3}( [01]){2} \d{1,12}"   # the window's line for the charm's needs (muse_care.h)
 IDENTITY_PATH = "/api/gadget/identity"
 GUIDE = """# Charm preview
 
@@ -347,7 +349,8 @@ def clip_paths(identity_reply: dict) -> dict[str, tuple[str, str]]:
     call = avatar.get("call_idle_videos")
     found = {}
     for name, urls in (("idle", videos.get("idle")), ("talk", call), ("work", videos.get("working")),
-                       ("wave", videos.get("waking"))):
+                       ("wave", videos.get("waking")), ("play", videos.get("making_something")),
+                       ("cheer", videos.get("milestone_level_up"))):
         url = urls.get("dark") if isinstance(urls, dict) else None
         if isinstance(url, str) and re.fullmatch(r"/api/gadget/[!-~]{1,370}", url):
             # The call's is tall: its top four fifths, in a square.
@@ -484,6 +487,7 @@ class Charm(Service):
     _board_seen = _board_done = None   # the animations last seen, and last saved, for a board
     _board_next = 0.0
     _kept = None
+    _told_away = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -496,19 +500,26 @@ class Charm(Service):
         self._vm = vm
         running = asyncio.ensure_future(session.run(stop))
         live = asyncio.ensure_future(self._live(session))
+        link = "connecting"
         try:
-            return await running
+            outcome = await running
+            link = "offline" if outcome is Outcome.UNREACHABLE else link
+            return outcome
         finally:
             for task in (live, self._turn, self._call_task):
                 if task is not None:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
             running.cancel()
-            self.window.set(ready=False, link="connecting", face="idle", caption="")
+            self.window.set(ready=False, link=link, call="unavailable", face="idle", caption="")
+            if link == "offline" and not self._told_away:
+                self._told_away = True
+                print("Your Muse isn't answering; it may be asleep. Open the Muse app on your phone to wake it.", flush=True)
 
     async def _live(self, session) -> None:
         await session.wait_registered(60)
-        self.window.set(link="online", ready=True)
+        self._told_away = False
+        self.window.set(link="online", call="available", ready=True)
         print("Connected. Hold Space (or Talk) in the window and speak, or type here and press Return.", flush=True)
         while True:
             busy = [t for t in (self._turn, self._call_task) if t is not None and not t.done()]
@@ -690,6 +701,7 @@ class Charm(Service):
                 self._stop_turn()
             elif event == "voice" and rest != "none":
                 path, _, loudest = rest.rpartition(" ")
+                log.info("talk: heard, loudest %s of 32767", loudest)
                 if int(loudest) < 40:
                     self.window.set(face="idle")
                     print("The microphone was silent. Allow it for your terminal app in System Settings > "
@@ -702,9 +714,31 @@ class Charm(Service):
                 self._call_button(rest == "1")
             elif event == "sound":
                 self._sound = rest == "1"
+                log.info("sound: %s", "on" if self._sound else "off")
+            elif event == "away":
+                log.info("a press while not connected")
+            elif event == "care" and re.fullmatch(CARE, rest):
+                self._save_care(rest)
             elif event == "error":
+                log.info("window: %s", rest)
                 print("Window: " + rest)
         self.stop()
+
+    @staticmethod
+    def _save_care(line: str) -> None:
+        """How fed, amused and rested the charm is: kept for next time, on this Mac only."""
+        path = config.state_dir() / "care"
+        try:
+            path.with_suffix(".part").write_text(line)
+            path.with_suffix(".part").replace(path)
+        except OSError as exc:
+            log.info("care: not kept: %s", type(exc).__name__)
+
+    def restore_care(self) -> None:
+        with contextlib.suppress(OSError, ValueError):
+            line = (config.state_dir() / "care").read_text()
+            if re.fullmatch(CARE, line):
+                self.window.set(care=line)
 
     def ask_text(self, text: str) -> None:
         self._stop_turn()
@@ -735,15 +769,18 @@ class Charm(Service):
             if not text:
                 why = result.get("error") or result.get("detail") or "it finished without words"
                 print(f"No answer: {why}")
+                log.info("talk: no answer")
                 self.window.set(caption="I didn't get an answer. Try again.")
                 await asyncio.sleep(3)
                 return
             print(f"Muse: {text}", flush=True)
+            log.info("talk: answered")
             replies = [r for r in turn.replies.values() if r.text.strip()]
             for reply in replies:
                 await self._say(session, reply)
         except Exception as exc:  # noqa: BLE001 - one turn failing leaves the window usable
             print(f"That turn failed: {type(exc).__name__}: {exc}")
+            log.info("talk: failed: %s", type(exc).__name__)
         finally:
             if self._turn is None or self._turn is asyncio.current_task():   # else the next turn's own
                 self.window.set(level=0, caption="", face="idle")
@@ -767,6 +804,7 @@ class Charm(Service):
             audio = await asyncio.to_thread(self._open_audio)
             reason = await self._talk_live(audio)
             print(f"Call ended ({reason}).", flush=True)
+            log.info("call: ended (%s)", reason)
             self.window.set(call="ended")
         except asyncio.CancelledError:
             print("Call ended.", flush=True)
@@ -823,6 +861,7 @@ class Charm(Service):
             async def live() -> None:
                 await call.ready.wait()
                 self.window.set(call="live")
+                log.info("call: live")
                 print("You're in a call. Just talk; press End call to stop.", flush=True)
 
             showing = asyncio.ensure_future(live())
@@ -850,6 +889,7 @@ class Charm(Service):
             return wav, loudness(wav.read_bytes())
         except Exception as exc:  # noqa: BLE001 - shown without the voice
             print(f"(no voice for this reply: {type(exc).__name__}: {exc})")
+            log.info("talk: no voice for the reply: %s", type(exc).__name__)
             return None
 
     async def _say(self, session, reply) -> None:
@@ -897,11 +937,12 @@ async def run_charm(window: Window, face: Path | None) -> None:
     charm.window = window
     await window.open()
     window.set(date=time.strftime("%Y-%m-%d"), clock=time.strftime("%H:%M"), battery=100, usb=False, wifi="connected", ble="connected",
-               paired=True, link="connecting")
+               paired=True, link="connecting", call="unavailable")
     if await charm.restore() or face:
         if charm._look is None:
             window.set(avatar_face=face)
         window.set(**{"avatar_face.pick": "avatar"})
+    charm.restore_care()
     await charm.restore_clips()
     loop = asyncio.get_running_loop()
 
@@ -955,6 +996,8 @@ def main() -> int:
     # Each step, for when one hangs; the client logs no tokens and nothing said. Not in the state directory, which
     # pairing clears.
     LOG.parent.mkdir(parents=True, exist_ok=True)
+    if LOG.exists():
+        LOG.replace(LOG.with_suffix(".previous.log"))
     steps = logging.FileHandler(LOG, mode="w")
     steps.setFormatter(logging.Formatter("%(asctime)s %(name)s: %(message)s"))
     for handler in logging.getLogger().handlers:
@@ -964,6 +1007,7 @@ def main() -> int:
     if args.forget:
         config.forget_owner()
         Kept().forget()
+        (config.state_dir() / "care").unlink(missing_ok=True)
         (config.state_dir() / config.SDK_TOKEN_FILE).unlink(missing_ok=True)
         print("Forgotten on this Mac. Remove the device in the Muse app too (Settings > Devices).")
         return 0

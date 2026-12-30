@@ -536,9 +536,6 @@ static bool screen_talks(void)
  */
 static void happy_tap(void)
 {
-    if (muse_card_dismiss()) {
-        return;
-    }
     if (muse_state_mode(NULL) != MUSE_MODE_IDLE) {
         return;
     }
@@ -549,10 +546,33 @@ static void happy_tap(void)
     }
 }
 
+/* A tap on the charm home: on the character it is the character's (muse_charm_play.c), beside it the clock and the
+ * controls come up. */
+static void charm_tap(lv_point_t p)
+{
+    bool idle = muse_state_mode(NULL) == MUSE_MODE_IDLE && s_token && !s_locked;
+#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+    idle = idle && !muse_call_active();
+#endif
+    if (!idle || !muse_charm_play_tap(p.x, p.y)) {
+        s_open_at = lv_tick_get();
+    }
+}
+
 static void on_home_tap(lv_event_t *e)
 {
     (void)e;
+    if (muse_card_dismiss()) {
+        return;
+    }
+    uint32_t open_at = s_open_at;
     happy_tap();
+    if (muse_charm_on() && lv_indev_active()) {
+        lv_point_t p;
+        s_open_at = open_at;
+        lv_indev_get_point(lv_indev_active(), &p);
+        charm_tap(p);
+    }
 }
 
 static void hold_release(void)
@@ -580,7 +600,7 @@ static void on_hold(lv_event_t *e)
     switch (code) {
     case LV_EVENT_SHORT_CLICKED:
         if (!screen_talks()) {
-            happy_tap();   /* talking is on the button (Settings > Talk), or nowhere yet */
+            on_home_tap(e);   /* talking is on the button (Settings > Talk), or nowhere yet */
         }
         return;
     case LV_EVENT_PRESSED:
@@ -623,9 +643,8 @@ static void on_hold(lv_event_t *e)
         break;
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
-        if (code == LV_EVENT_RELEASED && s_press.down && !s_press.cancelled && !s_press.talking &&
-            !muse_card_dismiss()) {
-            s_open_at = lv_tick_get();
+        if (code == LV_EVENT_RELEASED && s_press.down && !s_press.cancelled && !s_press.talking) {
+            if (muse_charm_on() && !muse_card_dismiss()) charm_tap(p);
             muse_input_note_touch_tap();   /* before the release goes out: the voice task bounces */
         }
         hold_release();
@@ -1016,6 +1035,7 @@ static void build_charm(const muse_home_geom_t *g)
         show_call();
     }
 #endif
+    muse_charm_play_build(s_root, talk, speaker, muse_charm_call_deg(talk, speaker));
 }
 
 void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
@@ -1035,6 +1055,7 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
     lv_obj_add_event_cb(s_root, on_home_tap, LV_EVENT_SHORT_CLICKED, NULL);
 
     s_talk = s_title = s_top = NULL;
+    muse_charm_rims_reset();
     s_listening = false;
     s_open_at = lv_tick_get();   /* shown at first, to be known */
     if (muse_charm_on()) {
@@ -1390,12 +1411,14 @@ static void charm_layout(void)
         s_open_at = lv_tick_get() - CHARM_OPEN_MS;   /* the character at work, alone */
     }
     s_open = !s_token || s_locked || lv_tick_elaps(s_open_at) < CHARM_OPEN_MS;
-    bool title = lv_label_get_text(s_title)[0], controls = s_open && !s_locked;
+    bool care = muse_charm_care_on();
+    bool title = lv_label_get_text(s_title)[0], controls = s_open && !s_locked && !care;
+    show(muse_charm_care_button(), controls && s_token && !s_listening);
     show(s_title, title && !s_listening);
-    show(s_time, s_open && !title && !s_listening);
-    show(s_line, (s_open || title) && !s_listening);
+    show(s_time, s_open && !title && !s_listening && !care);
+    show(s_line, (s_open || title || care) && !s_listening);
     muse_power_t p = muse_state_power();
-    show(s_top, !s_listening && (s_open || (p.battery_pct >= 0 && p.battery_pct <= LOW_BATTERY_WARN)));
+    show(s_top, !s_listening && !care && (s_open || (p.battery_pct >= 0 && p.battery_pct <= LOW_BATTERY_WARN)));
     show(s_talk, controls);
     show(s_spk, controls);
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
@@ -1405,7 +1428,7 @@ static void charm_layout(void)
 
 bool muse_home_charm_open(void)
 {
-    return s_title && (s_open || lv_label_get_text(s_title)[0]);
+    return s_title && (s_open || lv_label_get_text(s_title)[0] || muse_charm_care_on());
 }
 
 void muse_home_tick(const muse_home_state_t *st)
@@ -1501,7 +1524,9 @@ void muse_home_tick(const muse_home_state_t *st)
         if (!st->token && st->name) {
             id = !strncmp(st->name, "MuseGadget-", 11) ? st->name + 11 : st->name;
         }
-        if (line == s_caption) {
+        if (muse_charm_care_on()) {
+            charm_text("", muse_charm_care_mood());
+        } else if (line == s_caption) {
             charm_text(s_caption, "");
         } else if (off_at && lv_tick_diff(now, off_at) < SOUND_OFF_MS) {
             charm_text("Sound off", "Replies show as text");

@@ -4466,6 +4466,13 @@ static void update_chrome(float now)
 #elif CONFIG_MUSE_GADGET_BLE_AUDIO
     talks = talks || mg_ble_ptt_ready();
 #endif
+    /* The charm home shows the character with or without a Muse behind it: it says when a press would go nowhere. */
+    muse_link_state_t muse = muse_link_state();
+    const char *away = !muse_charm_on() ? NULL : muse == MUSE_LINK_CONNECTING ? "Connecting"
+                       : muse == MUSE_LINK_OFFLINE ? "Muse is away. Open Muse app" : NULL;
+#if !CONFIG_MUSE_GADGET_BLE_STANDALONE
+    talks = talks && !away;
+#endif
     bool spk = talks && muse_board->audio_init;
     if (s_speaker && spk == lv_obj_has_flag(s_speaker, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_set_flag(s_speaker, LV_OBJ_FLAG_HIDDEN, !spk);
@@ -4501,8 +4508,9 @@ static void update_chrome(float now)
         };
         hs.link = HOME_LINK[link];
 #else
-        hs.link = w.state == MUSE_WIFI_CONNECTED ? (paired ? NULL : "Set up Muse") : s_idle_name;
+        hs.link = w.state == MUSE_WIFI_CONNECTED ? (paired ? away : "Set up Muse") : s_idle_name;
 #endif
+        (void)away;
 #if LV_USE_SNAPSHOT
         if (!paired && s_bench_demo) hs.name = "MuseGadget-DEMO";
 #endif
@@ -4987,9 +4995,13 @@ static void charm_turn(muse_mode_t mode)
         const void *motion = charm_motion_begin(waiting ? MUSE_MODE_IDLE : mode);
         muse_charm_live_tick(s_face_bg, s_face_bg_buf,
                              call && mode != MUSE_MODE_SPEAKING ? MUSE_MODE_LISTENING : waiting ? MUSE_MODE_IDLE : mode,
-                             place, s_level, muse_state_happiness());
+                             place, s_level);
         charm_motion_end(motion);
+    } else if (s_canvas && lv_obj_get_style_translate_x(s_canvas, 0) != muse_charm_sway()) {
+        lv_obj_set_style_translate_x(s_canvas, muse_charm_sway(), 0);
     }
+    muse_charm_play_tick(mode == MUSE_MODE_IDLE && !other && !page && !card && !muse_passcode_ui_covering() && muse_link_token_stored(),
+                         muse_home_charm_open());
 }
 
 /* The meter stands in for the mic ring only while it's really on show: anything over the face, or the face slid
@@ -5408,6 +5420,8 @@ static void frame_tick_body(void)
         .level = s_level,
         .happy = muse_state_happiness(),
         .working = muse_voice_call_view() == MUSE_VOICE_VIEW_WORKING ? 1.0f : 0,
+        .dizzy = muse_charm_reacting(NULL) == CHARM_DIZZY ? 1.0f : 0,
+        .asleep = muse_charm_reacting(NULL) == CHARM_NAPPING ? 1.0f : 0,
     };
     bool render_builtin = true;
 #if MUSE_RING_BACKDROP
