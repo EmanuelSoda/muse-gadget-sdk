@@ -202,6 +202,11 @@ static void scale_geometry(void)
             s_menu_factor = f;
         }
     }
+    if (muse_charm_on()) {   /* pills, with room for the icons' discs */
+        s_radius = s_row_h / 2;
+        s_pad += s_icon_px / 6;
+        s_icon_gap += s_icon_px / 3;
+    }
     int m = pr(14 * k) > 6 ? pr(14 * k) : 6;
     double a = muse_home_safe_half(s_list_top, m), b = muse_home_safe_half(s_list_top + s_row_h, m);
     int chord = (int)(2 * (a < b ? a : b));
@@ -230,14 +235,56 @@ static void scale_geometry(void)
     s_bt_onoff = s_menu_factor > 1.0 && (nc.x > room || nc.x > s_value_w);
 }
 
-#define COLOR_TEXT 0xf2efff
-#define COLOR_DIM 0x8b84a8
-#define COLOR_CARD 0x1a1530
-#define COLOR_CARD_PRESSED 0x2e2552
-#define COLOR_ACCENT 0xa77dff
-#define COLOR_OK 0x6ff0bf
-#define COLOR_WARN 0xffb45c
-#define COLOR_DANGER 0xff5c5c
+#define COLOR_TEXT CHARM_OR(CHARM_TEXT, 0xf2efff)
+#define COLOR_DIM CHARM_OR(CHARM_DIM, 0x8b84a8)
+#define COLOR_CARD CHARM_OR(CHARM_CARD, 0x1a1530)
+#define COLOR_CARD_PRESSED CHARM_OR(CHARM_OFF, 0x2e2552)
+#define COLOR_ACCENT CHARM_OR(s_tint, 0xa77dff)
+#define COLOR_OK CHARM_OR(CHARM_GREEN, 0x6ff0bf)
+#define COLOR_WARN CHARM_OR(CHARM_YELLOW, 0xffb45c)
+#define COLOR_DANGER CHARM_OR(CHARM_RED, 0xff5c5c)
+
+/* The charm's pages each have a color: their title, switches and buttons, and their icon's button in the list. */
+static uint32_t s_tint = CHARM_BLUE;
+
+static uint32_t tint_of(const char *name, uint32_t otherwise)
+{
+    static const struct { const char *name; uint32_t color; } TINTS[] = {
+        { "Live call", CHARM_GREEN }, { "Sound", CHARM_BLUE },     { "Character", CHARM_PINK },
+        { "Display", CHARM_YELLOW },  { "Passcode", CHARM_NIGHT }, { "Lock", CHARM_NIGHT },
+        { "Talk", CHARM_YELLOW },     { "Chat", CHARM_BLUE },      { "Battery", CHARM_GREEN },
+        { "Bluetooth", CHARM_BLUE },  { "Wi-Fi", CHARM_BLUE },     { "Muse", CHARM_PINK },
+        { "Phone camera", CHARM_PINK }, { "About", CHARM_DIM },    { "Power off", CHARM_RED },
+        { "Restart", CHARM_YELLOW },  { "Developer", CHARM_DIM },   { "Apps", CHARM_PINK },
+    };
+    for (size_t i = 0; i < sizeof(TINTS) / sizeof(TINTS[0]); i++) {
+        if (!strcmp(TINTS[i].name, name)) return TINTS[i].color;
+    }
+    return otherwise;
+}
+
+/* A row's icon as one of the charm's round buttons: the disc is drawn around it, so the row's layout stays. */
+static void round_icon(lv_obj_t *icon, uint32_t color)
+{
+    if (!muse_charm_on()) return;
+    lv_obj_set_style_radius(icon, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(icon, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(icon, lv_color_hex(color), 0);
+    lv_obj_set_style_outline_color(icon, lv_color_hex(color), 0);
+    lv_obj_set_style_outline_width(icon, s_icon_px / 3 + 1, 0);
+    lv_obj_set_style_outline_pad(icon, -1, 0);   /* no seam */
+}
+
+#if MUSE_HOME_UI && (MUSE_TYPE_ALL || CONFIG_MUSE_UI_CHARM)
+/* The Character row's heart, over its icon's disc. */
+static void draw_heart(lv_event_t *e)
+{
+    lv_area_t a;
+    lv_obj_get_coords(lv_event_get_current_target_obj(e), &a);
+    muse_charm_sign_draw(lv_event_get_layer(e), CHARM_SIGN_HEART, (a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2,
+                         lv_area_get_width(&a) * 2 / 5, CHARM_INK, CHARM_PINK, 0, LV_OPA_COVER);
+}
+#endif
 
 typedef void (*text_done_cb_t)(const char *text);
 
@@ -556,6 +603,7 @@ static lv_obj_t *page(lv_obj_t *tile, const char *title, bool back, lv_obj_t **l
     lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
     catch_swipes(p);
 
+    s_tint = back ? tint_of(title, s_tint) : CHARM_TEXT;
     char text[48];
     snprintf(text, sizeof(text), "%s%s", back ? LV_SYMBOL_LEFT " " : "", title);
     lv_obj_t *hit = lv_obj_create(p);
@@ -742,7 +790,14 @@ static lv_obj_t *row_with(lv_obj_t *list, const char *icon, bool img, const char
                           lv_event_cb_t cb, void *user)
 {
     lv_obj_t *c = card(list, cb != NULL);
-    lv_obj_t *sym = icon ? label(c, s_font_label, COLOR_ACCENT, icon) : NULL;
+    lv_obj_t *sym = icon ? label(c, muse_charm_on() ? &lv_font_montserrat_20 : s_font_label,
+                                 CHARM_OR(CHARM_INK, COLOR_ACCENT), icon) : NULL;
+    if (sym && muse_charm_on()) {
+        lv_obj_set_size(sym, s_icon_px, lv_font_get_line_height(&lv_font_montserrat_20));
+        lv_label_set_long_mode(sym, LV_LABEL_LONG_MODE_CLIP);
+        lv_obj_set_style_text_align(sym, LV_TEXT_ALIGN_CENTER, 0);
+        round_icon(sym, tint_of(text, s_tint));
+    }
     lv_obj_t *t = label(c, s_font_label, COLOR_TEXT, text);
     lv_obj_set_flex_grow(t, 1);
     lv_obj_set_height(t, lv_font_get_line_height(s_font_label));   /* one line, "…" past it */
@@ -759,7 +814,7 @@ static lv_obj_t *row_with(lv_obj_t *list, const char *icon, bool img, const char
             if (sym) {
                 lv_text_get_size(&sw, icon, s_font_label, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
             }
-            int lead = img ? s_icon_px + s_icon_gap : sym ? sw.x + s_icon_gap : 0;
+            int lead = img || (sym && muse_charm_on()) ? s_icon_px + s_icon_gap : sym ? sw.x + s_icon_gap : 0;
             int vgap = pr(0.6 * s_icon_gap) > 6 ? pr(0.6 * s_icon_gap) : 6;   /* label to value */
             int room = s_list_w - 2 * s_pad - lead - lw.x - vgap;
             max_w = room < max_w ? (room > 0 ? room : 0) : max_w;
@@ -793,7 +848,10 @@ static lv_obj_t *icon_row_line(lv_obj_t *list, muse_icon_t icon, const char *tex
 {
 #if MUSE_HOME_UI
     lv_obj_t *c = row_with(list, NULL, true, text, value_out, cb, user);
-    lv_obj_t *img = muse_icon_create(c, icon, s_icon_px, COLOR_ACCENT);
+    uint32_t tint = tint_of(text, s_tint);
+    lv_obj_t *img = muse_icon_create(c, icon, s_icon_px, CHARM_OR(CHARM_INK, tint));
+    if (!muse_charm_on()) muse_icon_set(img, icon, s_icon_px, COLOR_ACCENT);
+    round_icon(img, tint);
     lv_obj_move_to_index(img, 0);
     center_row_caps(lv_obj_get_child(c, 1), value_out ? *value_out : NULL, s_icon_px);
     return c;
@@ -828,7 +886,7 @@ static lv_obj_t *switch_row(lv_obj_t *list, const char *text, bool on, lv_event_
         wraps(t, 1);   /* its width: the flex grow's */
         lv_obj_set_size(sw, 44, 24);
     }
-    muse_theme_set_style_bg_color(sw, lv_color_hex(0x3a3358), LV_PART_MAIN);
+    muse_theme_set_style_bg_color(sw, lv_color_hex(CHARM_OR(CHARM_OFF, 0x3a3358)), LV_PART_MAIN);
     muse_theme_set_style_bg_color(sw, lv_color_hex(COLOR_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
     if (on) {
         lv_obj_add_state(sw, LV_STATE_CHECKED);
@@ -840,6 +898,11 @@ static lv_obj_t *switch_row(lv_obj_t *list, const char *text, bool on, lv_event_
 static lv_obj_t *button(lv_obj_t *list, const char *text, uint32_t color, lv_event_cb_t cb, lv_obj_t **label_out)
 {
     lv_obj_t *b = card(list, true);
+    if (muse_charm_on() && color == s_tint) {   /* what the page is for: filled, as the home's controls */
+        lv_obj_set_style_bg_color(b, lv_color_hex(color), 0);
+        lv_obj_set_style_bg_color(b, lv_color_darken(lv_color_hex(color), LV_OPA_30), LV_STATE_PRESSED);
+        color = CHARM_INK;
+    }
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     /* A grown list (the millimeter minimums) sets its buttons at the label size. */
     lv_obj_t *l = label(b, stacked_rows()      ? &lv_font_montserrat_16
@@ -881,11 +944,17 @@ static lv_obj_t *slider(lv_obj_t *list, const char *text, int lo, int hi, int va
     lv_obj_align(s, LV_ALIGN_TOP_MID, 0, 40);
     lv_slider_set_range(s, lo, hi);
     lv_slider_set_value(s, value, LV_ANIM_OFF);
-    muse_theme_set_style_bg_color(s, lv_color_hex(0x2a2345), LV_PART_MAIN);
+    muse_theme_set_style_bg_color(s, lv_color_hex(CHARM_OR(CHARM_OFF, 0x2a2345)), LV_PART_MAIN);
     muse_theme_set_style_bg_color(s, lv_color_hex(COLOR_ACCENT), LV_PART_INDICATOR);
     muse_theme_set_style_bg_color(s, lv_color_hex(COLOR_TEXT), LV_PART_KNOB);
     lv_obj_set_style_pad_all(s, 6, LV_PART_KNOB);
     lv_obj_set_ext_click_area(s, 16);
+    if (muse_charm_on()) {   /* a thick bar that fills, as the home's volume */
+        lv_obj_set_height(s, 26);
+        lv_obj_align(s, LV_ALIGN_TOP_MID, 0, 34);
+        lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_pad_all(s, -5, LV_PART_KNOB);
+    }
     lv_obj_add_event_cb(s, cb, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(s, cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(s, cb, LV_EVENT_PRESS_LOST, NULL);
@@ -2311,7 +2380,7 @@ static void build_sound_page(lv_obj_t *tile)
     lv_obj_set_size(s_mic_bar, lv_pct(94), 10);
     lv_obj_align(s_mic_bar, LV_ALIGN_TOP_MID, 0, 26);
     lv_bar_set_range(s_mic_bar, 0, 60);   /* -70..-10 dBFS */
-    muse_theme_set_style_bg_color(s_mic_bar, lv_color_hex(0x2a2345), LV_PART_MAIN);
+    muse_theme_set_style_bg_color(s_mic_bar, lv_color_hex(CHARM_OR(CHARM_OFF, 0x2a2345)), LV_PART_MAIN);
     lv_obj_set_style_anim_duration(s_mic_bar, 80, 0);
     if (muse_board->epaper) {
         lv_obj_add_flag(meter, LV_OBJ_FLAG_HIDDEN);
@@ -2977,7 +3046,7 @@ static void build_pass_page(lv_obj_t *tile)
         return;
     }
     lv_obj_t *c = card(list, false);
-    muse_icon_create(c, MUSE_ICON_LOCK, s_icon_px, COLOR_ACCENT);
+    round_icon(muse_icon_create(c, MUSE_ICON_LOCK, s_icon_px, CHARM_OR(CHARM_INK, COLOR_ACCENT)), s_tint);
     lv_obj_t *t = label(c, stacked_rows() ? &lv_font_montserrat_16 : s_font_label, COLOR_TEXT, "Passcode");
     lv_obj_set_flex_grow(t, 1);
     if (!stacked_rows()) {
@@ -2985,7 +3054,7 @@ static void build_pass_page(lv_obj_t *tile)
     }
     s_pass_sw = lv_switch_create(c);
     lv_obj_set_size(s_pass_sw, 60, 32);
-    lv_obj_set_style_bg_color(s_pass_sw, lv_color_hex(0x3a3358), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_pass_sw, lv_color_hex(CHARM_OR(CHARM_OFF, 0x3a3358)), LV_PART_MAIN);
     lv_obj_set_style_bg_color(s_pass_sw, lv_color_hex(COLOR_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
     lv_obj_add_state(s_pass_sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(s_pass_sw, on_pass_sw, LV_EVENT_VALUE_CHANGED, NULL);
@@ -3413,7 +3482,7 @@ static lv_obj_t *step_button(lv_obj_t *parent, const char *sym, intptr_t d)
     lv_obj_set_size(b, s_row_h - 12, s_row_h - 12);
     lv_obj_set_style_radius(b, s_radius / 2 + 2, 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(0x3a3358), 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(CHARM_OR(CHARM_OFF, 0x3a3358)), 0);
     lv_obj_set_style_bg_color(b, lv_color_hex(COLOR_CARD_PRESSED), LV_STATE_PRESSED);
     lv_obj_t *l = label(b, s_font_label, COLOR_TEXT, sym);
     lv_obj_center(l);
@@ -4205,9 +4274,14 @@ static void on_apps(lv_event_t *e)
     muse_app_view_home();
 }
 
+static lv_obj_t *s_apps_sw, *s_apps_row;
+
 static void on_apps_sw(lv_event_t *e)
 {
-    muse_settings_set_apps_on(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));   /* restarts */
+    lv_obj_t *sw = lv_event_get_target(e);
+    muse_settings_set_apps_on(lv_obj_has_state(sw, LV_STATE_CHECKED));   /* restarts, but in the simulator */
+    lv_obj_set_state(sw, LV_STATE_CHECKED, muse_settings_apps_on());
+    lv_obj_set_flag(s_apps_row, LV_OBJ_FLAG_HIDDEN, !muse_settings_apps_on());
 }
 #endif
 
@@ -4238,6 +4312,13 @@ static void build_home(lv_obj_t *tile)
      * has more than one face (shown by tick_home once the avatar face is).
      * No value: a face's name doesn't fit beside the label on a grown list. */
     s_home_face = icon_row(list, MUSE_ICON_DISPLAY, muse_charm_on() ? "Character" : "Watch face", NULL, on_nav, (void *)&FACE);
+#if MUSE_HOME_UI && (MUSE_TYPE_ALL || CONFIG_MUSE_UI_CHARM)
+    if (muse_charm_on() && !stacked_rows()) {
+        lv_obj_t *icon = lv_obj_get_child(s_home_face, 0);
+        lv_obj_set_style_image_opa(icon, LV_OPA_TRANSP, 0);
+        lv_obj_add_event_cb(icon, draw_heart, LV_EVENT_DRAW_POST, NULL);
+    }
+#endif
     lv_obj_set_flag(s_home_face, LV_OBJ_FLAG_HIDDEN, !muse_link_face_available());
     icon_row(list, MUSE_ICON_DISPLAY, "Display", &s_home_sleep, on_nav, (void *)&SLEEP);
 #if CONFIG_MUSE_UI_THEME
@@ -4266,10 +4347,9 @@ static void build_home(lv_obj_t *tile)
 #endif
     icon_row(list, MUSE_ICON_HOME, "Muse", &s_home_muse, on_nav, (void *)&MUSE);
 #if CONFIG_MUSE_APP_VIEW
-    switch_row(list, "Run apps", muse_settings_apps_on(), on_apps_sw);
-    if (muse_settings_apps_on()) {
-        row(list, LV_SYMBOL_LIST, "Apps", NULL, on_apps, NULL);
-    }
+    s_apps_sw = switch_row(list, "Run apps", muse_settings_apps_on(), on_apps_sw);
+    s_apps_row = row(list, LV_SYMBOL_LIST, "Apps", NULL, on_apps, NULL);
+    lv_obj_set_flag(s_apps_row, LV_OBJ_FLAG_HIDDEN, !muse_settings_apps_on());
 #endif
 #if CONFIG_MUSE_VIDEO
     if (muse_video_supported()) {
@@ -4637,6 +4717,10 @@ void muse_settings_ui_go_home(void)
  * (the bench's tap=set.<name>, the simulator's press=<name>). */
 static lv_obj_t *named(const char *what)
 {
+#if CONFIG_MUSE_APP_VIEW
+    if (!strcmp(what, "apps.on")) return s_apps_sw;
+    if (!strcmp(what, "apps")) return s_apps_row;
+#endif
     if (!strncmp(what, "rot.", 4)) {   /* Display > Rotation: its rows rot.0-rot.3, and the popup's rot.confirm */
         if (!strcmp(what + 4, "confirm")) return s_rot_btn_lbl ? lv_obj_get_parent(s_rot_btn_lbl) : NULL;
         int i = what[4] - '0';
@@ -4798,7 +4882,8 @@ lv_obj_t *muse_settings_ui_card(lv_obj_t *parent, muse_icon_t icon, uint32_t ico
                                 uint32_t text_color, lv_obj_t **value_out, lv_event_cb_t cb, void *user)
 {
     lv_obj_t *c = icon_row_line(parent, icon, text, value_out, cb, user);   /* the passcode screens' card: one line */
-    muse_icon_set(lv_obj_get_child(c, 0), icon, s_icon_px, icon_color);
+    muse_icon_set(lv_obj_get_child(c, 0), icon, s_icon_px, CHARM_OR(CHARM_INK, icon_color));
+    round_icon(lv_obj_get_child(c, 0), icon_color);
     lv_obj_set_style_text_color(lv_obj_get_child(c, 1), lv_color_hex(text_color), 0);
     return c;
 }

@@ -727,6 +727,20 @@ menu "Muse"
             text, keep dropping them. Takes about 150 KB of flash and 48
             bytes of RAM.
 
+    config MUSE_CHARM_LETTERS
+        bool "Accented letters and emoji in the charm home's type"
+        depends on MUSE_UI_CHARM && !MUSE_CJK_FONT && !MUSE_UI_LANG_VI
+        select MUSE_LATIN_FONT
+        select MUSE_EMOJI
+        default y
+        help
+            The charm home shows replies with their accented letters, in
+            Montserrat at the text's own size, and MUSE_EMOJI's emoji at
+            24 px in place of 16. Takes about 130 KB of flash
+            (tools/muse/gen_charm_letters.py). It has no Chinese,
+            Japanese, Korean or Vietnamese: builds with those keep
+            their own caption fonts.
+
     config MUSE_UI_PANEL_TYPE
         bool "UI type drawn at the panel's size"
         depends on MUSE_ENABLED && !MUSE_UI_FREEINK
@@ -745,7 +759,7 @@ menu "Muse"
 
     config MUSE_UI_CHARM
         bool "The charm home"
-        depends on (MUSE_BOARD_M5STACK_STOPWATCH || MUSE_BOARD_WAVESHARE_S3_175C) && MUSE_UI_PANEL_TYPE && MUSE_GADGET_BLE_AUDIO && !MUSE_REALTIME_VOICE
+        depends on (MUSE_BOARD_M5STACK_STOPWATCH || MUSE_BOARD_WAVESHARE_S3_175C) && MUSE_UI_PANEL_TYPE && MUSE_GADGET_BLE_AUDIO && (!MUSE_REALTIME_VOICE || MUSE_BOARD_WAVESHARE_S3_175C)
         default n
         help
             Another look for the home (muse_charm.h): the clock at the top,
@@ -938,6 +952,17 @@ menu "Muse"
             muse_chat_session.cpp is where a TTS API of your own can speak
             them. Needs PSRAM. Without it, voice notes go over Home Link's own
             session to its paired VM and replies are shown as text.
+
+    config MUSE_REPLY_SPEECH
+        bool "Muse speaks its replies"
+        depends on MUSE_VOICE_SESSION && !MUSE_UI_FREEINK
+        default n
+        help
+            With the speaker on, a voice note asks for a spoken reply, and
+            each message is played in Muse's own voice, fetched as an MP3
+            over the voice session, with the captions following it. Shown in
+            silence with the speaker off, or where Muse has no speech for it.
+            A muse_tts.h provider goes first.
 
     config MUSE_DICTATION_FIELD
         bool "Dictation into a text field"

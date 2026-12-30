@@ -337,6 +337,39 @@ def test_a_board_gets_small_animations_of_the_same_picture(tmp_path, monkeypatch
     asyncio.run(asyncio.wait_for(scenario(), 60))
 
 
+def test_as_the_device_the_animations_are_a_boards(tmp_path, monkeypatch):
+    async def scenario():
+        window = Screen(tmp_path)
+        gadget, _, _ = make(window, tmp_path, monkeypatch)
+        gadget.as_device = True
+        await gadget._play("talk", video(480, 480), None, "crop=480:480:0:0")
+        assert not window.told, "a board plays none while Muse speaks"
+        await gadget._play("idle", video(480, 480), None, "crop=480:480:0:0")
+        (name, value), = window.told
+        width, height, count, ms, path = str(value).split(" ", 4)
+        assert name == "clip.idle" and (width, height, ms) == ("400", "400", "83")
+        assert Path(path).stat().st_size == int(count) * 400 * 400 * 2
+    asyncio.run(asyncio.wait_for(scenario(), 40))
+
+
+def test_as_the_device_a_video_no_board_plays_is_not_fetched(tmp_path, monkeypatch):
+    monkeypatch.setattr(charm, "LOOK_S", 0.05)
+
+    async def scenario():
+        window = Screen(tmp_path)
+        gadget, session, muse = make(window, tmp_path, monkeypatch)
+        gadget.as_device = True
+        stop, vm = asyncio.Event(), asyncio.ensure_future(muse.serve())
+        served = asyncio.ensure_future(gadget.serve(session, {}, stop))
+        await until(lambda: muse.uploads == 2)
+        assert any(name == "clip.idle" for name, _ in window.told)
+        assert not any("call" in path for path in muse.files), "Muse's speaking video was downloaded"
+        stop.set()
+        await served
+        vm.cancel()
+    asyncio.run(asyncio.wait_for(scenario(), 60))
+
+
 def test_a_boards_animations_fit_or_are_given_up(tmp_path, monkeypatch):
     clip = video(480, 480)
     three = {"idle": clip, "wave": clip, "work": clip}
@@ -347,6 +380,10 @@ def test_a_boards_animations_fit_or_are_given_up(tmp_path, monkeypatch):
     monkeypatch.setattr(charm.board_clips, "MAX_BYTES", 10)
     with pytest.raises(ValueError):
         charm.board_clips.make([bytes(32)], three)
+    # The reactions go first: with no room for all, the ones before them stay.
+    monkeypatch.setattr(charm.board_clips, "MAX_BYTES", whole)
+    fit, = charm.board_clips.make([bytes(32)], {**three, "play": clip, "cheer": clip})
+    assert struct.unpack_from("<H", fit, 18)[0] == 3
 
 
 class CallAudio:
@@ -431,10 +468,12 @@ def test_a_call_says_which_app_it_is(tmp_path, monkeypatch):
 
 
 def test_muse_runs_only_what_the_window_offers():
-    commands = charm.WindowCommands()
-    commands.offer('{"display.card": {}}')
-    for name in ("system.run", "file.read", "display.card 1\nface"):
-        assert commands.run(name, {"command": "id"})["ok"] is False
+    async def run():   # Python 3.9 makes an Event only inside a loop
+        commands = charm.WindowCommands()
+        commands.offer('{"display.card": {}}')
+        for name in ("system.run", "file.read", "display.card 1\nface"):
+            assert commands.run(name, {"command": "id"})["ok"] is False
+    asyncio.run(run())
 
 
 def test_the_guide_is_the_boards_and_fits():
@@ -487,11 +526,13 @@ def test_run_apps_is_kept_and_forgotten_with_the_pairing(tmp_path, monkeypatch):
 
     async def events():
         yield "apps", "1"
-    gadget = charm.Charm(identity=identity.load_or_create(), executor=charm.WindowCommands(), guide=charm.GUIDE,
-                         display_name="Charm preview", model_id="charm-preview", model_name="Charm preview (Mac)")
-    gadget.window = type("W", (), {"events": staticmethod(events)})()
+    async def run():
+        gadget = charm.Charm(identity=identity.load_or_create(), executor=charm.WindowCommands(), guide=charm.GUIDE,
+                             display_name="Charm preview", model_id="charm-preview", model_name="Charm preview (Mac)")
+        gadget.window = type("W", (), {"events": staticmethod(events)})()
+        await gadget.run_window()
     assert not charm.apps_on()
-    asyncio.run(gadget.run_window())
+    asyncio.run(run())
     assert charm.apps_on()
 
 

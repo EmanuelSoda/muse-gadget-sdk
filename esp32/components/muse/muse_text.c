@@ -267,7 +267,14 @@ bool muse_text_has_cjk(const char *s)
 /* The letters the caption's accented font has (fonts/muse_font_latin_16.c). */
 static bool latin_letter(int32_t cp)
 {
+#if CONFIG_MUSE_CHARM_LETTERS
+    /* Those in the charm home's own type (tools/muse/gen_charm_letters.py): one in Unifont among them looks broken,
+     * so the rest show as their plain letters. */
+    return (cp >= 0xC0 && cp <= 0xFF) || cp == 0x152 || cp == 0x153 || cp == 0x160 || cp == 0x161 || cp == 0x178 ||
+           cp == 0x17D || cp == 0x17E;
+#else
     return (cp >= 0xC0 && cp <= 0x17F) || (cp >= 0x1A0 && cp <= 0x1B0) || (cp >= 0x1EA0 && cp <= 0x1EF9);
+#endif
 }
 
 void muse_text_keep_latin(void)

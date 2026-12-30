@@ -112,7 +112,7 @@ types; replies show a few words at a time and are read aloud. Keep replies short
 APP_GUIDE = REPO / "esp32/components/muse_apps/sdk/MUSE.md"
 APP_GUIDE_PATH = "workspace/gadgets/sdk/MUSE.md"   # among the Muse's own files
 VM_PART = 8 * 1024
-COMMAND_S = 90    # an app's download at most, and then some
+COMMAND_MARGIN_S = 30   # beyond a command's own time, so the firmware's answer comes first
 
 
 # ---- pairing ---------------------------------------------------------------
@@ -380,14 +380,14 @@ def clip_paths(identity_reply: dict) -> dict[str, tuple[str, str]]:
     return found
 
 
-def write_clip(video: bytes, crop: str, path: Path) -> int:
-    """The video as the raw pictures the window plays; how many."""
+def write_clip(video: bytes, crop: str, path: Path, fps: int = CLIP_FPS, edge: int = CLIP_PX) -> int:
+    """The video as the raw pictures the window plays; how many. `edge`: as detailed as pictures of that size."""
     import imageio_ffmpeg
     source = path.with_suffix(".mp4")
     source.write_bytes(video)
     subprocess.run(["/usr/bin/nice", imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file",
                     "-f", "mp4", "-i", str(source), "-t", "12", "-an", "-vf",
-                    f"{crop},fps={CLIP_FPS},scale={CLIP_PX}:{CLIP_PX}:flags=lanczos", "-pix_fmt", "rgb565le",
+                    f"{crop},fps={fps},scale={edge}:{edge}:flags=lanczos,scale={CLIP_PX}:{CLIP_PX}", "-pix_fmt", "rgb565le",
                     "-f", "rawvideo", str(path)], check=True, capture_output=True, timeout=60)
     source.unlink()
     return path.stat().st_size // (CLIP_PX * CLIP_PX * 2)
@@ -509,6 +509,7 @@ class Charm(Service):
     _board_seen = _board_done = None   # the animations last seen, and last saved, for a board
     _board_next = 0.0
     _kept = None
+    as_device = False  # only what a charm on a real board does (--as-device)
     _told_away = False
     _again = None      # set to connect anew
     _guided = False    # the app guide is among the Muse's files
@@ -638,6 +639,8 @@ class Charm(Service):
                 self._drop(name)
             self.window.set(avatar_face=face)
         clips = clip_paths(reply["response"])
+        if self.as_device:   # not even fetched: a board has no use for the rest (_play)
+            clips = {name: clip for name, clip in clips.items() if name in board_clips.KINDS}
         self._offered = frozenset(clips) & frozenset(board_clips.KINDS)
         for name in set(self._shown) - set(clips):
             self._drop(name)
@@ -668,11 +671,14 @@ class Charm(Service):
             log.info("character: not kept: %s", type(exc).__name__)
 
     async def _play(self, name: str, video: bytes, etag: str | None, crop: str) -> None:
+        if self.as_device and name not in board_clips.KINDS:
+            return   # a board leaves its processor to the sound: no video while Muse speaks
         shown = self._shown.get(name)
+        fps, edge = (board_clips.FPS, board_clips.EDGE) if self.as_device else (CLIP_FPS, CLIP_PX)
         self._clips += 1   # a new file each time: the window still plays the last one
         raw = self.window.folder / f"{name}{self._clips}.rgb565"
-        count = await asyncio.to_thread(write_clip, video, crop, raw)
-        self.window.set(**{f"clip.{name}": f"{CLIP_PX} {CLIP_PX} {count} {round(1000 / CLIP_FPS)} {raw}"})
+        count = await asyncio.to_thread(write_clip, video, crop, raw, fps, edge)
+        self.window.set(**{f"clip.{name}": f"{CLIP_PX} {CLIP_PX} {count} {round(1000 / fps)} {raw}"})
         if shown:
             shown[1].unlink(missing_ok=True)
         self._shown[name] = etag, raw
@@ -1016,7 +1022,7 @@ class WindowCommands:
             return {"ok": False, "error": "this device has no such command"}
         asked = asyncio.run_coroutine_threadsafe(self.ask(name, params), self.loop)
         try:
-            return asked.result(COMMAND_S)
+            return asked.result((self.offered[name].get("timeout_ms") or 60000) / 1000 + COMMAND_MARGIN_S)
         except concurrent.futures.TimeoutError:
             asked.cancel()
             return {"ok": False, "error": "the charm's window didn't answer"}
@@ -1054,13 +1060,13 @@ def apps_on() -> bool:
     return (config.state_dir() / "apps-on").exists()
 
 
-async def run_charm(window: Window, face: Path | None) -> None:
+async def run_charm(window: Window, face: Path | None, as_device: bool = False) -> None:
     commands = WindowCommands()
     commands.window, commands.loop = window, asyncio.get_running_loop()
     charm = Charm(identity=identity.load_or_create(), executor=commands, sdk_token=config.sdk_token(),
                   display_name="Charm preview", model_id="charm-preview", model_name="Charm preview (Mac)",
                   guide=GUIDE)
-    charm.window = window
+    charm.window, charm.as_device = window, as_device
     commands.changed = charm.connect_again
     window.env.update(MUSE_SIM_APPS=str(apps_folder()), MUSE_SIM_APPS_ON=str(int(apps_on())),
                       MUSE_SIM_NODE=charm.identity.node_id)
@@ -1082,7 +1088,7 @@ async def run_charm(window: Window, face: Path | None) -> None:
         elif line.strip():
             charm.ask_text(line.strip())
 
-    if sys.stdin.isatty():
+    if sys.stdin.isatty() and not as_device:   # which has no keyboard
         loop.add_reader(sys.stdin, typed)
 
     async def clock() -> None:
@@ -1120,6 +1126,8 @@ def main() -> int:
     parser.add_argument("--simulator", type=Path, default=REPO / "esp32/simulator/build/muse_simulator")
     parser.add_argument("--face", type=Path, help="a picture to show until your Muse's own arrives")
     parser.add_argument("--demo", action="store_true", help="just the window, with a pretend answer; no account")
+    parser.add_argument("--as-device", action="store_true", help="only what a charm on a real board does: its smaller "
+                        "animations and no typing")
     parser.add_argument("--forget", action="store_true", help="forget the pairing and the SDK token on this Mac")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
@@ -1154,7 +1162,7 @@ def main() -> int:
                 return demo(args.simulator, face)
             if not pair_if_needed():
                 return 1
-            asyncio.run(run_charm(Window([str(args.simulator)], Path(folder)), face))
+            asyncio.run(run_charm(Window([str(args.simulator)], Path(folder)), face, args.as_device))
     except (BluetoothUnavailable, tls.TrustStoreError) as exc:
         print(exc)
         return 1

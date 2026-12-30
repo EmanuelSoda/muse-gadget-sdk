@@ -159,6 +159,7 @@ static_assert(MP3_BUF > MP3_POLL_ROOM + MP3_HOLD, "reads would stall with the MP
 #define TEXT_MAX CAPTION_TEXT
 #endif
 /* The part of a message's kept text the automatic captions pace and show. */
+#define LOCAL_NOTICE "local-notice"   /* the id of a message of the gadget's own, not Muse's */
 #define CAPTION_LEN(text) strnlen((text), CAPTION_TEXT - 1)
 #define SPEECH_CHARS_PER_S 14              /* until the speech's length is known */
 #define TEXT_CHARS_PER_S 16                /* speaker off: reading pace, a little over speech */
@@ -313,6 +314,7 @@ struct msg_t {
     tts_t tts;
     uint32_t pcm_start;      /* where its speech starts in the reply audio */
     uint32_t pcm_frames;     /* estimated duration, refined as MP3 completes */
+    bool voiced;             /* ...and that is the speech's, of the whole message; else of the text kept */
     uint32_t pcm_end;        /* final queued cursor, including the caption hold */
 };
 
@@ -377,6 +379,9 @@ struct turn_t {
     int tts_msg;             /* message being fetched (or shown, speaker off), or -1 */
     bool silent;             /* speaker off: tts_msg is paced by silence, not fetched */
     bool spoken;             /* tts_msg's MP3 comes from the muse_tts.h provider */
+    bool fetched;            /* ...or from Muse itself, on a K_TTS stream (CONFIG_MUSE_REPLY_SPEECH) */
+    bool fetch_old;          /* asked at the path earlier Muses have it at */
+    int64_t fetch_us;        /* when that was asked for, or last brought sound */
     bool taken_back;         /* the reply shown was emptied with nothing in its place: the caption shows nothing */
     uint8_t *mp3;            /* MP3_BUF */
     size_t mp3_len;
@@ -1882,8 +1887,13 @@ static bool send_note_part(bool last)
  */
 static bool open_note(void)
 {
-    char head[MUSE_NOTE_HEAD_MAX];   /* names the node (muse_chat_priv.h) */
+    char head[MUSE_NOTE_HEAD_MAX + 1];   /* names the node (muse_chat_priv.h) */
     size_t head_len = muse_note_head_session(head, sizeof(head), muse_chat_node_id(), s_turn.sid);
+#if CONFIG_MUSE_REPLY_SPEECH
+    if (head_len && muse_settings_speaker_on()) {
+        head_len = muse_note_head_spoken(head, sizeof(head), head_len);
+    }
+#endif
     if (!head_len) {
         return false;
     }
@@ -2106,7 +2116,11 @@ static void post_chat(const char *text)
     }
     ESP_LOGI(TAG, "heard: \"%s\"", text);
     emit(MUSE_CHAT_EV_HEARD, text);
+#if CONFIG_MUSE_REPLY_SPEECH
+    send_chat(text, muse_settings_speaker_on() ? "voice" : "text", true);
+#else
     send_chat(text, "text", true);
+#endif
 }
 
 /* A typed turn: the text goes straight to the chat. */
@@ -2696,7 +2710,7 @@ static void empty_done_message(int i)
     } else if (m.tts == TTS_ACTIVE && s_turn.tts_msg == i) {
         if (s_turn.silent) {
             m.pcm_frames = 0;   /* its caption's pacing ends: nothing is left to read */
-        } else if (s_turn.spoken) {
+        } else if (s_turn.spoken || s_turn.fetched) {
             /* Retracted mid-speech: the provider's fetch stops and what it buffered goes;
              * what already reached the speaker plays out, and the message ends there. A
              * row restoring text later speaks afresh (start() is a new request), never
@@ -2767,7 +2781,7 @@ static void message_done(int i, const char *final_text, bool row = false)
     const char *review = final_text && final_text[0] ? final_text
         : m.len && s_turn.texts ? s_turn.texts + i * TEXT_MAX : nullptr;
     bool review_truncated = !(final_text && final_text[0]) && review && m.len > strlen(review);
-    if (strcmp(m.id, "local-notice")) {
+    if (strcmp(m.id, LOCAL_NOTICE)) {
         char *visible = nullptr;
         if (review && strstr(review, "[[hatch_widget:")) {
             visible = static_cast<char *>(psram_alloc(strlen(review) + 1));
@@ -3138,7 +3152,7 @@ static void turn_detach(void)
     strlcpy(notice, "Muse is working on it. I'll tell you when it's done.", sizeof(notice));
     int i = s_turn.nmsgs++;
     s_turn.msgs[i] = msg_t{};
-    strlcpy(s_turn.msgs[i].id, "local-notice", sizeof(s_turn.msgs[i].id));
+    strlcpy(s_turn.msgs[i].id, LOCAL_NOTICE, sizeof(s_turn.msgs[i].id));
     s_turn.detached = true;
     s_turn.last_event_us = s_turn.last_content_us = now_us();
     add_reply_text(i, notice);
@@ -3467,9 +3481,46 @@ static bool tts_speak(int i)
     return true;
 }
 
-/* Drops the provider's request in flight, if it's speaking one. */
+#if CONFIG_MUSE_REPLY_SPEECH
+#define SPEECH_WAIT_US (15 * 1000000LL)    /* for its next sound; then the message goes on without */
+
+/* Asks Muse for message i's speech, an MP3 it makes of a reply to a turn sent with the voice modality; old: at the
+ * path earlier Muses have it at. */
+static bool speech_open(int i, bool old)
+{
+    char id[3 * sizeof(s_turn.msgs[0].id) + 1], path[sizeof(id) + 40];
+    query_escape(s_turn.msgs[i].id, id, sizeof(id));
+    snprintf(path, sizeof(path), "%s/voice/tts-stream?message_id=%s", old ? "" : "/api", id);
+    stream_t *s = find_stream(open_stream(K_TTS, "GET", path, nullptr, "audio/mpeg", nullptr, true));
+    if (!s) {
+        return false;
+    }
+    s->msg = i;
+    s_turn.msgs[i].pcm_frames = 0;
+    s_turn.fetched = true;
+    s_turn.fetch_old = old;
+    s_turn.fetch_us = now_us();
+    s_turn.silent = s_turn.spoken = false;
+    s_turn.mp3_len = 0;
+    s_turn.mp3_ended = false;
+    s_turn.kbps = 0;
+    s_turn.down_rate = 0;
+    mp3dec_init(&s_turn.dec);
+    return true;
+}
+#endif
+
+/* Drops the provider's request in flight, if it's speaking one, or Muse's. */
 static void tts_cancel(void)
 {
+#if CONFIG_MUSE_REPLY_SPEECH
+    for (auto &s : s_streams) {
+        if (s.kind == K_TTS) {
+            send_reset(s.id);
+        }
+    }
+#endif
+    s_turn.fetched = false;
     const muse_tts_provider_t *tts = s_tts.load();
     if (s_turn.spoken && tts) {
         tts->cancel();
@@ -3572,6 +3623,10 @@ static void start_tts(void)
 #endif
         if (voiced && tts_speak(i)) {
             ESP_LOGI(TAG, "speaking message %s (%u chars)", m.id, (unsigned)m.len);
+#if CONFIG_MUSE_REPLY_SPEECH
+        } else if (voiced && muse_settings_speaker_on() && strcmp(m.id, LOCAL_NOTICE) && speech_open(i, false)) {
+            ESP_LOGI(TAG, "speaking message %s (%u chars) in Muse's voice", m.id, (unsigned)m.len);
+#endif
         } else {
             pace_shown(m, i);
             ESP_LOGI(TAG, "showing message %s (%u chars)", m.id, (unsigned)m.len);
@@ -3596,6 +3651,7 @@ static void tts_data(const uint8_t *data, size_t len)
         len = MP3_BUF - s_turn.mp3_len;
     }
     mark(M_MP3);
+    s_turn.fetch_us = now_us();
     memcpy(s_turn.mp3 + s_turn.mp3_len, data, len);
     s_turn.mp3_len += len;
 }
@@ -3603,10 +3659,20 @@ static void tts_data(const uint8_t *data, size_t len)
 static void tts_end(stream_t *s, bool ok)
 {
     int i = s->msg;
+#if CONFIG_MUSE_REPLY_SPEECH
+    bool moved = s->status == 404 && !s_turn.fetch_old;
+#endif
     close_stream(s);
     if (i < 0 || i != s_turn.tts_msg) {
         return;
     }
+#if CONFIG_MUSE_REPLY_SPEECH
+    if (!ok && moved && speech_open(i, true)) {
+        return;
+    }
+    /* Cut short: what came plays, and with no sound at all decode() shows the words in silence. */
+    ok = ok || s_turn.fetched;
+#endif
     if (ok) {
         s_turn.mp3_ended = true;   /* decode() drains the rest, then finishes */
     } else {
@@ -3664,6 +3730,14 @@ static void decode(void)
     if (s_turn.spoken) {
         tts_pump();
     }
+#if CONFIG_MUSE_REPLY_SPEECH
+    if (s_turn.fetched && !s_turn.mp3_ended && s_turn.mp3_len <= MP3_HOLD && now_us() - s_turn.fetch_us > SPEECH_WAIT_US) {
+        /* It stalled: what came plays out, and with no sound at all the words show in silence, below. */
+        ESP_LOGW(TAG, "no more speech from Muse");
+        tts_cancel();
+        s_turn.fetched = s_turn.mp3_ended = true;
+    }
+#endif
     if (s_turn.silent) {
         pace_silently();
         return;
@@ -3716,17 +3790,19 @@ static void decode(void)
         /* All of it is here: what's decoded plus what the bitrate says the rest holds. */
         uint32_t rest = (uint32_t)((uint64_t)s_turn.mp3_len * 8 * MIC_RATE / (s_turn.kbps * 1000));
         m.pcm_frames = s_turn.pcm_out - m.pcm_start + rest;
+        m.voiced = true;
     }
     if (s_turn.mp3_ended && !s_turn.mp3_len) {
-        if (s_turn.spoken && s_turn.pcm_out == m.pcm_start && !m.emptied) {
+        if ((s_turn.spoken || s_turn.fetched) && s_turn.pcm_out == m.pcm_start && !m.emptied) {
             /* The whole fetch decoded to no audio (metadata only, a truncated first
              * frame): the message is shown in silence at reading pace, as when the
              * provider declined, so its captions still show and the turn ends. */
             ESP_LOGW(TAG, "speech made no audio; showing message %s without it", m.id);
-            s_turn.spoken = false;
+            s_turn.spoken = s_turn.fetched = m.voiced = false;
             pace_shown(m, s_turn.tts_msg);
             return;
         }
+        s_turn.fetched = false;
         m.pcm_end = s_turn.pcm_out;
         m.pcm_frames = s_turn.pcm_out - m.pcm_start;
         m.tts = TTS_FINISHED;
@@ -3760,7 +3836,15 @@ static void check_turn(void)
             break;
         }
     }
-    if (t - s_turn.start_us > (text ? TEXT_TURN_CAP_US : TURN_CAP_US)) {
+    /* Being said aloud, however long that takes: decode() ends one whose sound stops coming (SPEECH_WAIT_US). */
+    bool saying = s_turn.fetched && s_turn.tts_msg >= 0 && s_turn.msgs[s_turn.tts_msg].done;
+#if CONFIG_MUSE_REPLY_SPEECH
+    /* ...and between two of them: the next is taken up in the next pass (start_tts). */
+    for (int i = 0; i < s_turn.nmsgs && !text && s_turn.tts_msg < 0 && muse_settings_speaker_on(); i++) {
+        saying = saying || (s_turn.msgs[i].done && s_turn.msgs[i].tts == TTS_QUEUED);
+    }
+#endif
+    if (t - s_turn.start_us > (text ? TEXT_TURN_CAP_US : TURN_CAP_US) && !saying) {
         ESP_LOGW(TAG, "turn hit the time cap");
         /* A voice turn that waited out the cap on a busy agent got no reply at all. */
         if (!text && !ours) {
@@ -5451,7 +5535,9 @@ extern "C" bool muse_chat_turn_caption(size_t played, char *out, size_t cap)
     }
     size_t len = CAPTION_LEN(text);
     uint32_t frames = reply_frames(*m, len);
-    size_t at = frames ? (size_t)((uint64_t)(played - m->pcm_start) * len / frames) : 0;
+    /* Speech says the whole message, of which the text here may be only the start. */
+    size_t said = m->voiced && m->len > len ? m->len : len;
+    size_t at = frames ? (size_t)((uint64_t)(played - m->pcm_start) * said / frames) : 0;
     if (at >= len) {
         at = len ? len - 1 : 0;
     }

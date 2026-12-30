@@ -28,6 +28,7 @@
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "src/misc/lv_area_private.h"   /* lv_area_intersect */
+#include "muse_letters.h"
 #include "muse_text.h"
 #include "muse_type.h"
 
@@ -61,35 +62,30 @@ static card_t s_next;       /* the last one Muse sent */
 static uint32_t s_next_at;
 static unsigned s_sent;     /* how many so far */
 
-/* The text with stand-ins for what the fonts lack, except the degree sign. False: it is longer than fits. */
+#define DEGREE '\x01'   /* stands for the degree sign, which the fonts have and captions don't keep */
+
+/* The text as captions show it: accented letters and emoji kept where the charm has them. False: longer than fits. */
 static bool clean(char *out, size_t cap, const char *in)
 {
+    char text[256];
     size_t n = 0;
-    while (*in) {
-        size_t len;
-        char ascii[4];
-        const char *from = in;
-        int k = -1;
+    out[0] = '\0';
+    for (; *in; in++) {
+        if (n + 1 >= sizeof(text)) return false;
         bool degree = (uint8_t)in[0] == 0xC2 && (uint8_t)in[1] == 0xB0;
-        if (degree) {
-            len = 2;
-        } else {
-            k = muse_text_ascii(in, &len, ascii);
-        }
-        if (k >= 0) {
-            from = ascii;
-        } else {
-            k = (int)len;
-        }
-        if (n + (size_t)k >= cap) {
-            out[n] = '\0';
+        text[n++] = degree ? DEGREE : (uint8_t)*in < ' ' ? ' ' : *in;
+        in += degree;
+    }
+    text[n] = '\0';
+    muse_text_to_caption(text, sizeof(text));
+    n = 0;
+    for (const char *p = text; *p; p++) {
+        if (n + (*p == DEGREE ? 2 : 1) >= cap) {
+            out[0] = '\0';
             return false;
         }
-        for (int i = 0; i < k; i++) {
-            char c = from[i];
-            out[n++] = c == '\n' || c == '\r' || c == '\t' ? ' ' : c;
-        }
-        in += len;
+        if (*p == DEGREE) out[n++] = '\xC2';
+        out[n++] = *p == DEGREE ? '\xB0' : *p;
     }
     out[n] = '\0';
     return true;
@@ -136,6 +132,7 @@ static const char *parse(const cJSON *params, card_t *c)
     if (!take_sky(params, &c->sky)) return ICONS;
     for (char *p = c->tag; *p; p++) {
         if (*p >= 'a' && *p <= 'z') *p -= 32;
+        if ((uint8_t)*p == 0xC3 && (uint8_t)p[1] >= 0xA0 && (uint8_t)p[1] <= 0xBE && (uint8_t)p[1] != 0xB7) *++p -= 32;
     }
     /* The number large, its unit small beside it. */
     size_t digits = strspn(value, "-0123456789:.,");
@@ -459,9 +456,9 @@ void muse_card_build(lv_obj_t *face)
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(s_root, on_draw, LV_EVENT_DRAW_MAIN, NULL);
     s_tag_font = muse_font_tag_18;
-    s_tag_font.fallback = type->value;
+    s_tag_font.fallback = muse_letters(type->value);
     s_number_font = *type->time;
-    s_number_font.fallback = type->date;
+    s_number_font.fallback = muse_letters(type->date);
     s_pill = lv_obj_create(s_root);
     lv_obj_remove_style_all(s_pill);
     lv_obj_set_size(s_pill, LV_SIZE_CONTENT, 30);
@@ -475,11 +472,11 @@ void muse_card_build(lv_obj_t *face)
     lv_obj_set_style_text_letter_space(s_pill_lbl, 2, 0);
     lv_obj_center(s_pill_lbl);
     s_number = label(&s_number_font, CHARM_TEXT);
-    s_unit = label(type->conn, CHARM_TEXT);
-    s_text = label(type->conn, CHARM_TEXT);
+    s_unit = label(muse_letters(type->conn), CHARM_TEXT);
+    s_text = label(muse_letters(type->conn), CHARM_TEXT);
     for (int i = 0; i < COLUMNS; i++) {
-        s_label[i] = label(type->value, CHARM_DIM);
-        s_value[i] = label(type->row, CHARM_TEXT);
+        s_label[i] = label(muse_letters(type->value), CHARM_DIM);
+        s_value[i] = label(muse_letters(type->row), CHARM_TEXT);
         lv_label_set_long_mode(s_label[i], LV_LABEL_LONG_MODE_DOTS);
         lv_label_set_long_mode(s_value[i], LV_LABEL_LONG_MODE_DOTS);
     }
@@ -489,7 +486,7 @@ void muse_card_build(lv_obj_t *face)
 static int set_text(int y, int w, int h)
 {
     const muse_type_t *type = muse_type(PANEL);
-    const lv_font_t *const fonts[] = { type->conn, type->label, type->value };
+    const lv_font_t *const fonts[] = { muse_letters(type->conn), muse_letters(type->label), muse_letters(type->value) };
     lv_point_t size = { 0, 0 };
     lv_obj_set_flag(s_text, LV_OBJ_FLAG_HIDDEN, !s_card.text[0]);
     if (!s_card.text[0]) return 0;

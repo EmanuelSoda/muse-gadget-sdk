@@ -32,6 +32,25 @@ JSON = cjson_dir()
 
 
 class ChatSession(unittest.TestCase):
+    SPEECH_STUBS = r'''
+static int16_t s_pcm[MINIMP3_MAX_SAMPLES_PER_FRAME], s_pcm16[MINIMP3_MAX_SAMPLES_PER_FRAME + 8];
+static std::atomic<uint32_t> s_gen{0};
+static int s_out;
+static size_t played;
+#define M_AUDIO M_MP3
+static size_t xStreamBufferSpacesAvailable(int) { return 1 << 20; }
+static void xStreamBufferSend(int, const void *, size_t n, int) { played += n / sizeof(int16_t); }
+static size_t resample(resampler_t *, const int16_t *in, size_t n, int16_t *out) { memcpy(out, in, n * 2); return n; }
+static void pace_silently() {}
+/* Every 100 bytes are a frame of 50 samples; 0 at its start is no sound. */
+extern "C" int mp3dec_decode_frame(mp3dec_t *, const uint8_t *mp3, int len, mp3d_sample_t *, mp3dec_frame_info_t *info) {
+    memset(info, 0, sizeof(*info));
+    info->frame_bytes = len < 100 ? len : 100;
+    info->channels = 1; info->hz = MIC_RATE; info->bitrate_kbps = 32;
+    return mp3[0] ? 50 : 0;
+}
+'''
+
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
@@ -51,6 +70,13 @@ class ChatSession(unittest.TestCase):
         # The muse_tts.h hook (provider, tts_speak, tts_pump) and start_tts.
         tts = source.index('/* ---- Speaking replies (muse_tts.h)')
         start_tts = source[tts:source.index('\n}\n', source.index('static void start_tts(void)')) + 3]
+        escape = source[source.index('static void query_escape('):source.index('/* Returns the HTTP status of the upgrade')]
+        # Muse's own speech of a reply: its bytes, its end and the decoder that plays them.
+        play = source.index('static void tts_data(')
+        end = source.index('static void decode(void)')
+        play = source[play:source.index('\n}\n', source.index('\n}\n', source.index('static void tts_end(')) - 1) + 3] + \
+            source[end:source.index('\n}\n', end) + 3]
+        escape, play = ('\n#if CONFIG_MUSE_REPLY_SPEECH\n' + part + '\n#endif\n' for part in (escape, cls.SPEECH_STUBS + play))
         # The voice task's caption lookup, with the playback-cursor helpers it uses.
         lookup = source[source.index('/* Both caption paging and the rim follow'):source.index('static uint32_t reply_frames(')]
         frames = source.index('static uint32_t reply_frames(')
@@ -60,6 +86,7 @@ class ChatSession(unittest.TestCase):
         code = r'''
 #include <atomic>
 #include <cassert>
+#include <cctype>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -136,7 +163,9 @@ void muse_chat_console(const char *type, const char *text, const char *fields, .
     va_end(args);
 }
 void muse_chat_tail_words(const char *text, char *out, size_t cap) { strlcpy(out, text, cap); }
-bool muse_chat_caption_at(const char *text, size_t, char *out, size_t cap) {
+static size_t caption_at;   /* where in the text the caption was last asked for */
+bool muse_chat_caption_at(const char *text, size_t at, char *out, size_t cap) {
+    caption_at = at;
     strlcpy(out, text, cap); return text[0];
 }
 static void turn_finish() { s_turn.phase = P_IDLE; }
@@ -165,8 +194,28 @@ void muse_text_to_ascii(char *, size_t) {}
 void muse_text_to_caption(char *, size_t) {}
 #endif
 ''' + kinds + r'''static char chat_body[256];
-static int64_t open_stream(kind_t kind, const char *verb, const char *path, const char *, const char *,
+struct stream_t { int64_t id; kind_t kind; int status; int msg; };
+static stream_t s_streams[4];
+static char speech_path[256];
+static int speech_opens, resets;
+static bool speech_refused;
+static stream_t *find_stream(int64_t id) {
+    for (auto &s : s_streams) if (s.kind != K_NONE && s.id == id) return &s;
+    return nullptr;
+}
+static void close_stream(stream_t *s) { if (s) s->kind = K_NONE; }
+static int64_t open_stream(kind_t kind, const char *verb, const char *path, const char *, const char *accept,
                            const char *body, bool end_body) {
+    if (kind == K_TTS) {
+        assert(!strcmp(verb, "GET") && !strcmp(accept, "audio/mpeg") && !body && end_body);
+        strlcpy(speech_path, path, sizeof(speech_path));
+        if (speech_refused) return 0;
+        for (auto &s : s_streams) if (s.kind == K_NONE) {
+            s = {100 + ++speech_opens, K_TTS, 0, -1};
+            return s.id;
+        }
+        return 0;
+    }
     assert(kind == K_CHAT && !strcmp(verb, "POST") && !strcmp(path, "/chat/stream") && body && end_body);
     strlcpy(chat_body, body, sizeof(chat_body));
     return 7;
@@ -186,8 +235,10 @@ static void *fail_one_malloc(size_t n) {
 }
 static void disconnect(const char *) { disconnects++; }
 static bool open_note(void) { note_opens++; return true; }   /* the voice note's request (test_muse_voice_note.py) */
-static bool send_reset(int64_t) { return true; }
-''' + done + reset + handlers + start_tts + lookup + check + chat + begin_turn + r'''
+static bool send_reset(int64_t id) { if (find_stream(id)) { resets++; close_stream(find_stream(id)); } return true; }
+static bool speaker = true;
+bool muse_settings_speaker_on(void) { return speaker; }
+''' + escape + done + reset + handlers + start_tts + play + lookup + check + chat + begin_turn + r'''
 static void begin(bool typed = false) {
     clock_us = 12345;
     assert(turn_start(s_turn.gen + 1, typed));
@@ -366,6 +417,108 @@ static void spoken_by_the_provider() {
     muse_tts_set_provider(nullptr);
     s_turn.texts = nullptr;
 }
+#if CONFIG_MUSE_REPLY_SPEECH
+static void speech_begin() {
+    tts_reset(nullptr, 0, MUSE_TTS_IDLE, false);
+    for (auto &s : s_streams) s.kind = K_NONE;
+    speech_opens = resets = 0; played = 0; speech_path[0] = 0;
+    voice_reply({"Short reply"});
+    s_gen = s_turn.gen;
+    strlcpy(s_turn.msgs[0].id, "a b/c", sizeof(s_turn.msgs[0].id));
+    start_tts();
+}
+static void speech_end(int status) { s_streams[0].status = status; tts_end(&s_streams[0], status == 200); }
+static bool shown_in_silence() {
+    return s_turn.silent && !s_turn.fetched && s_turn.tts_msg == 0 &&
+           s_turn.msgs[0].pcm_frames == (uint32_t)(11 * MIC_RATE / TEXT_CHARS_PER_S);
+}
+static void spoken_by_muse() {
+    static uint8_t mp3[8000];
+    memset(mp3, 1, sizeof(mp3));
+    speech_begin();
+    assert(!strcmp(speech_path, "/api/voice/tts-stream?message_id=a%20b%2Fc") && s_turn.fetched && !s_turn.silent);
+    tts_data(mp3, sizeof(mp3));
+    decode();
+    assert(played && s_turn.tts_msg == 0);
+    speech_end(200);
+    decode();
+    assert(played == sizeof(mp3) / 2 && s_turn.tts_msg == -1 && s_turn.msgs[0].tts == TTS_FINISHED && !s_turn.fetched);
+    /* An earlier Muse has it at another path; one with neither shows the words. */
+    speech_begin();
+    speech_end(404);
+    assert(!strcmp(speech_path, "/voice/tts-stream?message_id=a%20b%2Fc") && speech_opens == 2 && s_turn.fetched);
+    speech_end(404);
+    decode();
+    assert(speech_opens == 2 && shown_in_silence());
+    /* No sound in it, refused, or the speaker off: the words too. */
+    speech_begin();
+    static const uint8_t none[300] = {0};
+    tts_data(none, sizeof(none));
+    speech_end(200);
+    decode();
+    assert(!played && shown_in_silence());
+    speech_refused = true;
+    speech_begin();
+    assert(shown_in_silence());
+    speech_refused = false;
+    speaker = false;
+    speech_begin();
+    assert(shown_in_silence() && !speech_opens);
+    speaker = true;
+    /* It never comes, and it stops half way. */
+    speech_begin();
+    clock_us += SPEECH_WAIT_US;
+    decode();
+    assert(!s_turn.silent && !resets);
+    clock_us++;
+    decode();
+    assert(resets == 1 && shown_in_silence());
+    speech_begin();
+    tts_data(mp3, sizeof(mp3));
+    decode();
+    clock_us += SPEECH_WAIT_US + 1;
+    decode();
+    assert(resets == 1 && played == sizeof(mp3) / 2 && s_turn.msgs[0].tts == TTS_FINISHED && s_turn.tts_msg == -1);
+    /* The turn ends, or the reply is taken back: the request goes. */
+    speech_begin();
+    tts_cancel();
+    assert(resets == 1 && !s_turn.fetched);
+    speech_begin();
+    empty_done_message(0);
+    assert(resets == 1 && s_turn.tts_msg == -1 && s_turn.msgs[0].tts == TTS_FINISHED);
+    /* Long past the turn's cap, it is let finish. */
+    speech_begin();
+    s_turn.start_us = clock_us - TURN_CAP_US - 1;
+    s_turn.msgs[0].done = true;
+    check_turn();
+    assert(s_turn.phase == P_WAIT_REPLY && s_turn.tts_msg == 0 && s_turn.fetched);
+    /* So is the next message, between the two. */
+    s_turn.nmsgs = 2;
+    s_turn.msgs[1] = {};
+    s_turn.msgs[1].done = true;
+    s_turn.msgs[1].tts = TTS_QUEUED;
+    s_turn.msgs[0].tts = TTS_FINISHED;
+    s_turn.tts_msg = -1;
+    check_turn();
+    assert(s_turn.phase == P_WAIT_REPLY);
+    s_turn.msgs[1].tts = TTS_FINISHED;
+    check_turn();
+    assert(s_turn.phase != P_WAIT_REPLY);
+    /* The words kept are the first third of what is said: read by then, not spread over all of it. */
+    speech_begin();
+    tts_data(mp3, sizeof(mp3));
+    speech_end(200);
+    decode();
+    memset(s_turn.texts, 'a', 900);
+    s_turn.texts[900] = '\0';
+    s_turn.msgs[0].len = 2700;
+    char page[MUSE_CAPTION_MAX];
+    size_t start = s_turn.msgs[0].pcm_start, whole = s_turn.msgs[0].pcm_frames;
+    assert(muse_chat_turn_caption(start + whole / 4, page, sizeof(page)) && caption_at == 675);
+    assert(muse_chat_turn_caption(start + whole / 2, page, sizeof(page)) && caption_at == 899);
+    s_turn.texts = nullptr;
+}
+#endif
 static void provider_declines_or_fails() {
     /* Declined: shown in silence at reading pace, as without a provider. */
     muse_tts_set_provider(&fake_tts);
@@ -2352,6 +2505,9 @@ int main(int argc, char **argv) {
     case 17: typed_reply_at_cap(false, false); break;
     case 21: chat_request(true); break;
     case 22: chat_request(false); break;
+#if CONFIG_MUSE_REPLY_SPEECH
+    case 205: spoken_by_muse(); break;
+#endif
     case 44: no_turn_without_a_node(true); break;
     case 45: no_turn_without_a_node(false); break;
     case 48: {
@@ -2588,10 +2744,16 @@ int main(int argc, char **argv) {
              str(out / 'session.cpp'), str(out / 'options.o'), str(out / 'options-json.o'),
              str(out / 'cjson.o'), str(out / 'review.o'), '-o', str(out / 'session-latest')],
         ]
+        commands += [
+            [*shlex.split(os.environ.get('CXX', 'c++')), '-std=gnu++17', *flags, '-DCONFIG_MUSE_REPLY_SPEECH=1',
+             *sanitizer_flags('-fno-sanitize-recover=undefined'), str(out / 'session.cpp'), str(out / 'options.o'),
+             str(out / 'options-json.o'), str(out / 'cjson.o'), '-o', str(out / 'session-speech')],
+        ]
         for command in commands:
             result = subprocess.run(command, capture_output=True, text=True)
             if result.returncode:
                 raise AssertionError(result.stdout + result.stderr)
+        cls.speech_binary = out / 'session-speech'
         cls.binary = out / 'session'
         cls.watcher_binary = out / 'session-watcher'
         cls.asan_binary = out / 'session-asan'
@@ -2633,6 +2795,10 @@ int main(int argc, char **argv) {
 
     def test_tts_provider_speaks_the_reply(self):
         self.run_case(200)
+
+    def test_muse_speaks_the_reply(self):
+        result = subprocess.run([str(self.speech_binary), '205'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_tts_provider_declining_or_failing_falls_back_to_silence(self):
         self.run_case(201)

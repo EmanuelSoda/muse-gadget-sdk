@@ -152,3 +152,9 @@ the `Montserrat-Medium.ttf` LVGL ships for its own Montserrat builds, with the
 same options; `tools/muse/gen_ellipsis_font.sh` regenerates them. Montserrat
 is by Julieta Ulanovsky and contributors, under the SIL Open Font License,
 version 1.1, as LVGL's built-in Montserrat fonts are.
+
+`charm/` holds the charm home's own accented letters and emoji, built in only with `CONFIG_MUSE_CHARM_LETTERS`
+(`muse_letters.h`): `muse_font_accents_<px>.c`, Montserrat Medium's Latin-1 letters and a few more (SIL Open Font
+License 1.1, `LICENSE-montserrat.txt`), and `muse_font_emoji_24.c`, the same 190 Twemoji as above (CC-BY 4.0,
+`LICENSE-twemoji.txt`), changed: scaled to 24x24 and reduced to 16 colours each. About 130 KB of flash. To make them
+again: `python3 tools/muse/gen_charm_letters.py`, with Pillow and Node's npx.

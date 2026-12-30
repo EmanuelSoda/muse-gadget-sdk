@@ -158,6 +158,20 @@ static inline size_t muse_note_head(char *out, size_t cap, const char *node)
     return n + sizeof(MUSE_NOTE_FIELDS) - 1;
 }
 
+/* Asks for a reply Muse also speaks (its /api/voice/tts-stream needs the voice modality): the head made below, of
+ * len bytes, changed in place; the new length, or len if it doesn't fit. */
+static inline size_t muse_note_head_spoken(char *head, size_t cap, size_t len)
+{
+    static const char TEXT[] = "\"output_modality\":\"text\"", VOICE[] = "\"output_modality\":\"voice\"";
+    char *at = len < cap ? strstr(head, TEXT) : NULL;
+    if (!at || len + sizeof(VOICE) - sizeof(TEXT) >= cap) {
+        return len;
+    }
+    memmove(at + sizeof(VOICE) - 1, at + sizeof(TEXT) - 1, len + 1 - (size_t)(at + sizeof(TEXT) - 1 - head));
+    memcpy(at, VOICE, sizeof(VOICE) - 1);
+    return len + sizeof(VOICE) - sizeof(TEXT);
+}
+
 /* As muse_note_head, for the side chat `session` (letters, digits and dashes,
  * at most 36; NULL or "": the main chat, the same head). */
 static inline size_t muse_note_head_session(char *out, size_t cap, const char *node, const char *session)

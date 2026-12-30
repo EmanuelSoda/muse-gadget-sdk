@@ -15,8 +15,7 @@
 # The Waveshare S3 1.75C as a charm: the account's character fills the home, moving, with the controls on a tap.
 # Load last, after the board's gadget overlay:
 #   MUSE_CHARM=1 tools/muse/board.sh build s3-gadget
-# Talk goes over Wi-Fi or the phone. Calls go through the phone's Muse app: the charm home and live calls over
-# Wi-Fi (CONFIG_MUSE_REALTIME_VOICE) don't build together.
+# Talk and calls go over Wi-Fi, with no phone needed, as on the Mac (mac/README.md), or through the phone's Muse app.
 
 # The type measured for a 466 px panel, and the charm home (components/muse/muse_charm.h).
 CONFIG_MUSE_UI_PANEL_TYPE=y
@@ -25,10 +24,25 @@ CONFIG_MUSE_UI_CHARM=y
 CONFIG_MUSE_DEVICE_GUIDE="devices/guides/muse-waveshare-s3-175c-charm.md"
 
 # The account's picture comes by itself (CONFIG_MUSE_AVATAR_FACE, the gadget overlay's). Its animations are a pack
-# a computer makes from the account's own videos and installs over USB (tools/muse/avatar_clips.py).
+# a computer makes from the account's own videos: mac/charm.py saves it among the Muse's files, and the board installs
+# it from there (main/clip_fetch.h).
 CONFIG_MUSE_PIXEL_AVATAR=y
 CONFIG_MUSE_AVATAR_ANIMATIONS=y
 
 # The two LVGL draw threads, 8 KB each by default, use 1.7 KB at worst on the StopWatch, which has the same home
 # and panel (sdkconfig.muse-m5stack-stopwatch-video-ble): 10 KB of internal RAM back.
 CONFIG_LV_DRAW_THREAD_STACK_SIZE=3072
+
+# Replies in Muse's voice, and calls the gadget places itself with the home's Call. The same limits as the Mac's.
+CONFIG_MUSE_REPLY_SPEECH=y
+CONFIG_MUSE_REALTIME_VOICE=y
+CONFIG_MUSE_REALTIME_VOICE_IDLE_S=60
+CONFIG_MUSE_REALTIME_VOICE_MAX_S=1800
+
+# A note that did not reach Muse is kept and sent again until it does: two of the longest, the oldest going first. The
+# default keeps up to four of them, 1.9 MB of the PSRAM the animations use.
+CONFIG_MUSE_RESEND_NOTES=y
+CONFIG_MUSE_RESEND_NOTES_KB=1024
+
+# Wi-Fi set up from a phone, with no app or cable (docs/wifi-portal.md).
+CONFIG_MUSE_WIFI_PORTAL=y

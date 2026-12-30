@@ -28,7 +28,7 @@ The app's videos are too large for the board to decode, so a computer makes smal
 saves them among your own Muse's files (`workspace/devices/charm/`), and the board, which looks there
 once a minute while it's awake, installs them over its own connection. After you change your character, that is a few
 minutes in all: Muse makes the new videos after the new picture. If they're too large together, the
-board goes without the working one, then the waking one.
+board goes without the cheer and the game first, then the working one, then the waking one.
 
 With the Mac's charm closed, the board keeps to the new picture, which breathes, looks around and moves with the
 voice, and gets the animations when the charm is next open.
@@ -43,11 +43,18 @@ python3 -m pip install imageio-ffmpeg     # unless you have ffmpeg
 python3 tools/muse/avatar_clips.py charm --port /dev/cu.usbmodemXXXX
 ```
 
+## Wi-Fi without the app or a cable
+
+Settings > Wi-Fi offers a setup from a phone's camera and browser: [wifi-portal.md](wifi-portal.md).
+
+A note you said while the network was away is kept and sent when it's back, up to two of them: a restart loses them,
+and a third takes the oldest one's place.
+
 ## Buttons
 
 | | |
 |---|---|
-| Top | hold to talk |
+| Top | hold to talk; in a call, press to hang up |
 | Bottom, short press | sleep or wake |
 | Bottom, 1.5 s | power off |
 | Bottom, twice | Bluetooth setup |
@@ -63,7 +70,7 @@ that Muse writes, build with them:
 MUSE_APPS=1 MUSE_CHARM=1 tools/muse/board.sh build s3-gadget
 ```
 
-then turn on Run apps in Settings. The image is 3.7 MB of its 4 MB slot. An app gets up to 2 MB of PSRAM, beyond 1 MB
+then turn on Run apps in Settings. The image leaves 124 KB of its 4 MB slot. An app gets up to 2 MB of PSRAM, beyond 1 MB
 kept for the rest. The character's animations need 1.4 MB, so they stop while an app is open and come back after it.
 Muse reads how to make apps from a guide that the [Mac's charm](../../mac/README.md) saves among its files; without it,
 send Muse `components/muse_apps/sdk/MUSE.md`.
@@ -74,8 +81,19 @@ send Muse `components/muse_apps/sdk/MUSE.md`.
   24. `--fps` and `--edge` change them.
 - **While you talk and while Muse answers** the last picture moves with the voice in place of a video: the board
   leaves its processor to the sound then, and in calls.
-- **Calls** go through the Muse app on a phone nearby, over Bluetooth. The charm home doesn't build with live calls
-  over Wi-Fi (`MUSE_CALLS=1`).
+- **Typing**: the board has no keyboard.
+
+Spoken replies and calls are as on the Mac. Over Wi-Fi the board needs no phone: with the speaker on, it plays each
+reply in your Muse's voice, and Call (held a moment) calls your Muse itself. The microphone is shut while Muse talks in a
+call, on both: there is no echo cancellation measured for this board ([software-aec.md](software-aec.md)). A tap in
+a call brings the controls, End call among them. When the board can't reach your Muse over Wi-Fi, Call goes through the
+Muse app on a phone nearby, over Bluetooth. Talk goes through that app whenever it is connected with push-to-talk on:
+the reply is then the app's to speak.
+
+`mac/run.sh --as-device` shows the charm on a Mac with the board's animations.
+
+## Limits
+
 - **If memory runs short**, the animations stop and the picture moves by itself instead. Playing needs about 1.4 MB of
   free PSRAM with a 384 KB pack at 240 px (the pack, the decoder and its pictures, and 512 KB kept for the rest), and
   56 KB of internal RAM. How much this board has left is not known yet. `avatar.motion` on the USB console says what is
@@ -86,7 +104,8 @@ send Muse `components/muse_apps/sdk/MUSE.md`.
 1. It starts, pairs, and shows the character. `face?` on the console: `src=avatar`, `last=` without an error.
 2. The animations arrive by themselves with the Mac's charm open; `avatar.motion` says the pictures played and
    skipped.
-3. Talk by the top button and on the screen, a long reply, then a call through the phone.
+3. Talk by the top button and on the screen, a long reply spoken aloud, then a call with no phone near, and one through
+   the phone. In a call, the console's free internal memory: Wi-Fi, Bluetooth and the call share it.
 4. Ask for the weather: the card shows, the character under it. With Run apps on, run an app twice: `app.status` says
    the memory it got, and `avatar.motion` that the animations came back.
 5. An hour on battery with the screen on, and a night asleep.

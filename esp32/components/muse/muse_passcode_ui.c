@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include "muse_charm.h"
 #include "muse_passcode_ui.h"
 
 #include <math.h>
@@ -49,13 +50,13 @@
 static const char *TAG = "muse_pass";
 
 /* The passcode screens' colors. */
-#define COLOR_TEXT 0xf2efff
-#define COLOR_DIM 0x8b84a8
-#define COLOR_CARD 0x1a1530
-#define COLOR_FOCUS 0x2e2552
-#define COLOR_ACCENT 0xa77dff
-#define COLOR_DANGER 0xff5c5c
-#define COLOR_KEY_TEXT_ON 0x14102a   /* the digit on the accent-filled key under the finger */
+#define COLOR_TEXT CHARM_OR(CHARM_TEXT, 0xf2efff)
+#define COLOR_DIM CHARM_OR(CHARM_DIM, 0x8b84a8)
+#define COLOR_CARD CHARM_OR(CHARM_CARD, 0x1a1530)
+#define COLOR_FOCUS CHARM_OR(CHARM_OFF, 0x2e2552)
+#define COLOR_ACCENT CHARM_OR(CHARM_NIGHT, 0xa77dff)
+#define COLOR_DANGER CHARM_OR(CHARM_RED, 0xff5c5c)
+#define COLOR_KEY_TEXT_ON CHARM_OR(CHARM_INK, 0x14102a)   /* the digit on the accent-filled key under the finger */
 #define TRAIL_OPA 150                /* the trail, of 255 (59 %) */
 
 /* The keypad's timing. */

@@ -38,6 +38,8 @@ static void face_bg_sync(void) {}
 static void charm_turn(muse_mode_t m) { (void)m; }
 static void charm_sync(void) {}
 static bool muse_charm_listening(void) { return false; }
+typedef enum { CHARM_CALM, CHARM_DIZZY, CHARM_NAPPING } charm_react_t;
+static charm_react_t muse_charm_reacting(uint32_t *ms) { (void)ms; return CHARM_CALM; }
 static void muse_charm_turn_tick(muse_mode_t m, float l, bool t, const char *n) { (void)m; (void)l; (void)t; (void)n; }
 static void muse_home_set_listening(bool on) { (void)on; }
 static bool face_bg_up(void) { return false; }   /* the avatar face (mg_face.h): off here */

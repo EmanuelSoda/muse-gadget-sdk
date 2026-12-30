@@ -27,6 +27,7 @@
 #include <time.h>
 
 #include "muse_care.h"
+#include "muse_home.h"
 #include "muse_settings.h"
 #include "muse_type.h"
 
@@ -283,7 +284,9 @@ static void act(int what)
         break;
     case 1:
         muse_care_play(&s_care);
-        muse_charm_react(CHARM_PLAYING, 0);
+        if (muse_charm_reacting(NULL) != CHARM_PLAYING) {   /* the game under way goes on */
+            muse_charm_react(CHARM_PLAYING, 0);
+        }
         break;
     default:
         s_care.known = true;
@@ -470,12 +473,13 @@ void muse_charm_play_tick(bool free, bool controls_up)
     for (int i = 0; i < 4; i++) show(s_rim[i], s_open);
     show(s_hint, free && !s_open && !controls_up && !s_found && s_hint_at && now - s_hint_at < HINT_MS);
     bool asks, dark = react == CHARM_NAPPING, grip = free && !s_open && !controls_up;
+    bool bar = grip && !muse_home_charm_top();   /* the battery's place when it's low */
     muse_care_lowest(&s_care, &asks);
     asks = asks && grip && react == CHARM_CALM;
-    if (asks != s_asks || dark != s_dark || grip != s_grip) {
+    if (asks != s_asks || dark != s_dark || bar != s_grip) {
         s_asks = asks;
         s_dark = dark;
-        s_grip = grip;
+        s_grip = bar;
         lv_obj_invalidate(s_layer);
     }
     invalidate_marks();   /* where they were, */

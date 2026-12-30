@@ -65,6 +65,7 @@
 #include "muse_chat.h"
 #include "muse_console.h"
 #include "muse_lang.h"
+#include "muse_letters.h"
 #include "muse_link.h"
 #include "muse_mem.h"
 #include "muse_menu.h"
@@ -169,14 +170,14 @@ static const char *TAG = "muse_ui";
 #define VOLUME_HINT_HOLD_MS 450
 #define VOLUME_HINT_FADE_MS 250
 
-#define COLOR_DIM 0x8b84a8
-#define COLOR_CAPTION 0xd8d2ff
+#define COLOR_DIM CHARM_OR(CHARM_DIM, 0x8b84a8)
+#define COLOR_CAPTION CHARM_OR(CHARM_TEXT, 0xd8d2ff)
 #define COLOR_RING_BG 0x140f22
 #define COLOR_METER_OFF 0x1d1733
-#define COLOR_ACCENT 0xa77dff
+#define COLOR_ACCENT CHARM_OR(CHARM_BLUE, 0xa77dff)
 #define COLOR_DOT_OFF 0x464646   /* white on, #464646 off */
 #define COLOR_DOT_ON 0xffffff
-#define COLOR_LIT 0xf2efff
+#define COLOR_LIT CHARM_OR(CHARM_TEXT, 0xf2efff)
 #define COLOR_APPROVAL 0x3fe0d0     /* Muse waits for the owner's OK: unlike busy's amber working accent */
 #define COLOR_NO_CREDITS 0xff6e6e
 #define SETTINGS_TICK_S 0.25f
@@ -700,6 +701,16 @@ static void set_pair_ok(pair_ok_t card)
     lv_obj_set_style_border_width(s_pair_code, on ? 2 : 0, 0);
     lv_obj_set_style_pad_hor(s_pair_code, on ? 14 : 0, 0);
     lv_obj_set_style_pad_ver(s_pair_code, on ? 4 : 0, 0);
+    if (muse_charm_on()) {   /* a filled button, as the home's controls */
+        lv_obj_set_style_border_width(s_pair_code, 0, 0);
+        lv_obj_set_style_radius(s_pair_code, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(s_pair_code, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_color(s_pair_code, lv_color_hex(CHARM_GREEN), 0);
+        lv_obj_set_style_text_color(s_pair_code, lv_color_hex(on ? CHARM_INK : CHARM_BLUE), 0);
+        lv_obj_set_style_text_letter_space(s_pair_code, on ? 0 : 6, 0);
+        lv_obj_set_style_pad_hor(s_pair_code, on ? 28 : 0, 0);
+        lv_obj_set_style_pad_ver(s_pair_code, on ? 10 : 0, 0);
+    }
 }
 static lv_obj_t *s_upd_bar;   /* the update's bar, made at the first update (none before) */
 static lv_obj_t *s_canvas;
@@ -1534,7 +1545,13 @@ LV_FONT_DECLARE(muse_font_cjk_16)
 LV_FONT_DECLARE(muse_font_latin_16)
 #endif
 #if CONFIG_MUSE_EMOJI
+#if CONFIG_MUSE_CHARM_LETTERS && !MUSE_TYPE_ALL
+LV_FONT_DECLARE(muse_font_emoji_24)
+#define EMOJI_FONT muse_font_emoji_24   /* the build's only emoji */
+#else
 LV_FONT_DECLARE(muse_font_emoji_16)
+#define EMOJI_FONT muse_font_emoji_16
+#endif
 #endif
 
 #if CONFIG_MUSE_LATIN_FONT
@@ -1546,7 +1563,7 @@ static const lv_font_t *latin_caption_font(void)
     static lv_font_t font;
     if (!font.get_glyph_dsc) {
         font = muse_font_latin_16;
-        font.fallback = &muse_font_emoji_16;
+        font.fallback = &EMOJI_FONT;
     }
     return &font;
 #else
@@ -1573,7 +1590,7 @@ static const lv_font_t *caption_font(void)
         cjk.fallback = latin_caption_font();
         font.fallback = &cjk;
 #elif CONFIG_MUSE_EMOJI
-        font.fallback = &muse_font_emoji_16;
+        font.fallback = &EMOJI_FONT;
 #endif
     }
     return &font;
@@ -1582,7 +1599,7 @@ static const lv_font_t *caption_font(void)
     if (!font.get_glyph_dsc) {
         font = lv_font_unscii_16;
 #if CONFIG_MUSE_EMOJI
-        font.fallback = &muse_font_emoji_16;
+        font.fallback = &EMOJI_FONT;
 #endif
 #if CONFIG_MUSE_CJK_FONT
         font.fallback = &CJK_FONT;
@@ -1592,7 +1609,7 @@ static const lv_font_t *caption_font(void)
 #if CONFIG_MUSE_LATIN_FONT
         cjk.fallback = latin_caption_font();
 #else
-        cjk.fallback = &muse_font_emoji_16;
+        cjk.fallback = &EMOJI_FONT;
 #endif
         font.fallback = &cjk;
 #endif
@@ -1632,6 +1649,11 @@ static int caption_band_h(void)
  * accented letters and no CJK. */
 static const lv_font_t *caption_font_for(const char *text)
 {
+#if CONFIG_MUSE_CHARM_LETTERS
+    if (muse_charm_on()) {
+        return muse_letters(&lv_font_montserrat_20);
+    }
+#endif
 #if CONFIG_MUSE_LATIN_FONT
 #if CONFIG_MUSE_CJK_FONT
     if (muse_text_has_cjk(text)) {
@@ -1897,6 +1919,16 @@ static void set_answer(int which)
     }
     move_muse(l ? l->px : s_canvas_px, l ? l->y : s_big_y);
     update_control_hints(muse_state_mode(NULL));
+}
+
+/* In a call of its own, Muse's words take the charm home's place, and with it the way to hang up: a tap on them
+ * brings the controls. */
+static void on_call_page_tap(lv_event_t *e)
+{
+    (void)e;
+    if (s_answer >= 0 && muse_voice_in_call()) {
+        muse_home_open_controls();
+    }
 }
 
 /* Rim hint i's box on the screen; empty unless rim_controls placed it centred (place_rim_hints). */
@@ -2267,12 +2299,17 @@ static int read_top_under(int spk_y)
  * language's letters', whose chain ends there. */
 static const lv_font_t *reply_font(const lv_font_t *base, lv_font_t copy[2])
 {
+#if CONFIG_MUSE_CHARM_LETTERS
+    if (muse_charm_on()) {
+        return muse_letters(base);
+    }
+#endif
 #if CONFIG_MUSE_CJK_FONT
     const lv_font_t *rest = caption_font();
 #elif CONFIG_MUSE_LATIN_FONT
     const lv_font_t *rest = latin_caption_font();
 #elif CONFIG_MUSE_EMOJI
-    const lv_font_t *rest = &muse_font_emoji_16;
+    const lv_font_t *rest = &EMOJI_FONT;
 #else
     const lv_font_t *rest = NULL;
 #endif
@@ -2820,7 +2857,9 @@ static int s_shown_listen = -1;   /* 0 hidden, 1 on but paused, 2 listening */
 
 static void build_screen(void)
 {
-#if CONFIG_MUSE_LATIN_FONT
+#if MUSE_TYPE_ALL && CONFIG_MUSE_CHARM_LETTERS
+    if (muse_charm_on()) muse_text_keep_latin();   /* the simulator's other boards are built without */
+#elif CONFIG_MUSE_LATIN_FONT
     muse_text_keep_latin();   /* as muse_app_run() has: the fonts picked below depend on it */
 #endif
     lv_obj_t *scr = lv_screen_active();
@@ -3036,6 +3075,8 @@ static void build_screen(void)
         if (muse_charm_on()) {
             muse_charm_turn_build(face);
             muse_card_build(face);
+            lv_obj_add_event_cb(face, on_call_page_tap, LV_EVENT_SHORT_CLICKED, NULL);
+            lv_obj_add_event_cb(s_canvas, on_call_page_tap, LV_EVENT_SHORT_CLICKED, NULL);
         }
     }
     /* Muse's status shows only in the state label (update_status): a face
@@ -3050,7 +3091,11 @@ static void build_screen(void)
 
     s_caption_lbl = make_label(face, font_pick(caption_font(), &lv_font_unscii_8), COLOR_CAPTION);
 #if CONFIG_MUSE_EMOJI
-    if (!s_small) {
+    bool emoji = !s_small;
+#if MUSE_TYPE_ALL && CONFIG_MUSE_CHARM_LETTERS && !MUSE_SIM_EMOJI
+    emoji = emoji && muse_charm_on();
+#endif
+    if (emoji) {
         /* Captions and replies here are in caption_font(), which draws the
          * emoji it has. A small screen's band and pages don't: they drop them. */
         muse_text_keep_emoji();
@@ -3836,9 +3881,13 @@ static void build_overlays(void)
     lv_obj_set_style_pad_row(s_notify_card, s_small ? 6 : 14, 0);
     lv_obj_set_style_radius(s_notify_card, s_small ? 10 : 24, 0);
     lv_obj_set_style_bg_opa(s_notify_card, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_notify_card, lv_color_hex(0x1a1530), 0);
+    lv_obj_set_style_bg_color(s_notify_card, lv_color_hex(CHARM_OR(CHARM_CARD, 0x1a1530)), 0);
     lv_obj_set_style_border_color(s_notify_card, lv_color_hex(COLOR_ACCENT), 0);
     lv_obj_set_style_border_width(s_notify_card, 2, 0);
+    if (muse_charm_on()) {
+        lv_obj_set_style_border_width(s_notify_card, 0, 0);
+        lv_obj_set_style_radius(s_notify_card, 48, 0);
+    }
     lv_obj_add_flag(s_notify_card, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(s_notify_card, on_notify_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -3886,9 +3935,13 @@ static void build_overlays(void)
     lv_obj_set_style_pad_row(s_pair, s_small ? 4 : 10, 0);
     lv_obj_set_style_radius(s_pair, s_small ? 10 : 24, 0);
     lv_obj_set_style_bg_opa(s_pair, LV_OPA_COVER, 0);
-    muse_theme_set_style_bg_color(s_pair, lv_color_hex(0x1a1530), 0);
+    muse_theme_set_style_bg_color(s_pair, lv_color_hex(CHARM_OR(CHARM_CARD, 0x1a1530)), 0);
     muse_theme_set_style_border_color(s_pair, lv_color_hex(COLOR_ACCENT), 0);
     lv_obj_set_style_border_width(s_pair, 2, 0);
+    if (muse_charm_on()) {
+        lv_obj_set_style_border_width(s_pair, 0, 0);
+        lv_obj_set_style_radius(s_pair, 48, 0);
+    }
     lv_obj_remove_flag(s_pair, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_pair, LV_OBJ_FLAG_HIDDEN);
     s_pair_title = make_label(s_pair, muse_lang_montserrat(font_pick(&lv_font_montserrat_20, FONT_COMPACT)), COLOR_LIT);
@@ -4798,7 +4851,8 @@ static void update_status(muse_mode_t mode, float now)
         }
         bool wordless = muse_card_up() ||   /* the card has the answer */
                         (muse_charm_on() && mode == MUSE_MODE_THINKING && !caption[0]);   /* the character stays large */
-        if ((mode == MUSE_MODE_THINKING || mode == MUSE_MODE_SPEAKING) && !wordless && !muse_passcode_ui_locked_face()) {
+        if ((mode == MUSE_MODE_THINKING || mode == MUSE_MODE_SPEAKING) && !wordless && !muse_passcode_ui_locked_face() &&
+            !(muse_charm_on() && muse_voice_in_call() && muse_home_controls_open())) {
             answer = layout;   /* no reply text on the locked face */
         }
 #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
@@ -4936,6 +4990,13 @@ static const void *charm_motion_begin(muse_mode_t mode)
 #if CONFIG_MUSE_AVATAR_ANIMATIONS && !CONFIG_MUSE_AVATAR_SYNC
     const muse_pose_t pose = { .mode = mode, .level = s_level, .happy = muse_state_happiness(),
                                .working = mode == MUSE_MODE_THINKING };
+    static charm_react_t was;
+    charm_react_t react = muse_charm_reacting(NULL);
+    if (react != was && ((react == CHARM_PLAYING && muse_avatar_motion_once(MUSE_CLIP_MAKING)) ||
+                         (react == CHARM_CHEERING && muse_avatar_motion_once(MUSE_CLIP_CELEBRATE)))) {
+        muse_charm_stream_reacts();
+    }
+    was = react;
     muse_avatar_motion_tick(&pose);
     const muse_avatar_image_t *image = muse_avatar_motion_acquire();
     muse_charm_stream_set(image ? image->data.pixels : NULL, image ? image->data.width : 0,
@@ -4984,6 +5045,9 @@ static void charm_turn(muse_mode_t mode)
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
     call = !page && !muse_passcode_ui_locked_face() && muse_call_phase(NULL) == MUSE_CALL_LIVE;
 #endif
+    muse_voice_view_t view = muse_voice_call_view();
+    call = call || (!page && !muse_passcode_ui_locked_face() && !muse_home_charm_open() && view != MUSE_VOICE_VIEW_NONE &&
+                    view != MUSE_VOICE_VIEW_CONNECTING && view != MUSE_VOICE_VIEW_ENDING);
     muse_card_tick(mode, !other && !call && !muse_passcode_ui_covering());
     bool card = muse_card_up();
     muse_charm_turn_tick(call ? MUSE_MODE_LISTENING : other || card ? MUSE_MODE_IDLE : mode, s_level, page, name);

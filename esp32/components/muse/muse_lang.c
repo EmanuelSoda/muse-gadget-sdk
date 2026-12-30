@@ -15,6 +15,7 @@
  */
 
 #include "muse_lang.h"
+#include "muse_letters.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -669,6 +670,9 @@ const lv_font_t *muse_lang_label_font(const char *text, const lv_font_t *plain)
 #endif
 #if CONFIG_MUSE_LATIN_FONT
     if (muse_text_has_latin(text)) {
+#if CONFIG_MUSE_CHARM_LETTERS && !MUSE_TYPE_ALL
+        return muse_letters(plain == &lv_font_unscii_8 || plain == &lv_font_unscii_16 ? &lv_font_montserrat_16 : plain);
+#endif
         return &muse_font_latin_16;
     }
 #endif

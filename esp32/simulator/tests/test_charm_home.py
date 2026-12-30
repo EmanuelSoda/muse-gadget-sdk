@@ -123,6 +123,19 @@ def main():
         near(at(WAVE), (0x20, 0xC0, 0x40), "the sound wave in a call, in the Muse's color")
         ring = at(RING)
         assert not (ring[0] > 180 and ring[1] < 90), f"the meter and the red ring both: {ring}"
+        # Muse's words take the screen in a call over Wi-Fi: a tap on them, or on the character, brings End call.
+        words = face + ALONE + "call=true\nface=speaking\ncaption=Rain until four.\nadvance=400\n"
+        for tap, want in (("", (0, 0, 0)), ("tap=233,170\n", RED), ("tap=233,380\n", RED)):
+            near(render(folder, words + tap)(CALL), want, f"End call over Muse's words, after {tap or 'nothing'}")
+        # Accented letters and emoji are the reply's own: neither dropped nor made plain.
+        page = [(x, y) for y in range(98, 236) for x in range(60, 406)]
+        shown = {}
+        for text in ("Perche", "Perch\u00e9", "Perche \U0001f60a"):
+            at = render(folder, face + ALONE + f"face=speaking\ncaption={text}\n")
+            shown[text] = [at(p) for p in page]
+        plain_text, accent, smile = shown.values()
+        assert plain_text != accent, "the accent is shown"
+        assert any(r > 200 and 150 < g < 230 and b < 110 for r, g, b in smile), "the emoji is yellow"
         # The Waveshare 1.75C: Talk by its upper key, on the right, and Speaker, which has no key, across from it.
         at = render(folder, face + "advance=500\n", "w175")
         near(at((416, 155)), YELLOW, "the 1.75C's Talk")
@@ -138,6 +151,12 @@ def main():
         assert len(seen) > 1 and FIGURE not in seen, f"the animation doesn't play: {seen}"
         near(render(folder, face + clips + "clip.idle=none\nclip.work=none\nadvance=600\n")((233, 440)), FIGURE, "no animation")
         near(render(folder, face + clips + "face=thinking\nadvance=600\n")((233, 440)), (0, 0, 255), "at work")
+        # The pages in the home's colors: Live call's round button and a pill; an answer to Muse's question.
+        at = render(folder, face + "page=settings\nadvance=900\n")
+        near(at((85, 120)), GREEN, "Live call's button")
+        near(at((85, 201)), BLUE, "Sound's button")
+        near(at((233, 90)), (0x1F, 0x1F, 0x25), "a row")
+        near(render(folder, face + "options=Pizza|Salad\nadvance=900\n")((130, 154)), YELLOW, "an answer")
         # No meter on these: the ring says the mic is on.
         for what, scenario in (("locked", "passcode=1234\npasslock=true\nadvance=900\nface=listening\nring=true\n"),
                                ("idle", "ring=true\n"),

@@ -39,6 +39,8 @@ bool muse_avatar_motion_drop_frame(void);
 void muse_avatar_motion_status(void);
 void muse_avatar_motion_seen(uint32_t revision);
 bool muse_avatar_motion_preview(unsigned clip);
+/* On the charm home: this clip once over the idle one, now. False: there is none. */
+bool muse_avatar_motion_once(unsigned clip);
 /* Console install is serialized by the console owner. At most 1 MiB staging
  * in PSRAM; storage admission and atomic rename preserve the previous pack. */
 bool muse_avatar_motion_install_begin(size_t size);

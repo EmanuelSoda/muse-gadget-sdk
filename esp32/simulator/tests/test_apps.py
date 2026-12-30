@@ -33,16 +33,18 @@ SIZE = 466
 
 
 class Bridge:
-    def __init__(self, folder, apps_on=True):
+    def __init__(self, folder, apps_on=True, cwd=None, **more):
         self.folder, self.vm = Path(folder), Path(folder) / "vm"
         self.vm.mkdir(exist_ok=True)
         env = dict(os.environ, MUSE_SIM_BOARD="w175", MUSE_SIM_UI="charm", MUSE_SIM_BRIDGE=str(folder),
                    SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", MUSE_SIM_APPS=str(Path(folder) / "apps"),
                    MUSE_SIM_APPS_ON="01"[apps_on])
+        env.update(more)
         self.log = open(self.folder / "log", "w")
         self.proc = subprocess.Popen([SIMULATOR], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
-                                     env=env, text=True)
+                                     env=env, text=True, cwd=cwd)
         self.results, self.offers, self.said, self.last = {}, queue.Queue(), queue.Queue(), 0
+        self.silent, self.held = False, []
         threading.Thread(target=self._read, daemon=True).start()
         self.set(clock="10:24", battery=82, usb="false", wifi="connected", ble="connected", paired="true",
                  link="online", ready="true", face="idle")
@@ -66,6 +68,8 @@ class Bridge:
                 self.said.put(line.strip())
 
     def _vm(self, number, verb, path, body, headers):
+        if self.silent:
+            return self.held.append((number, verb, path, body, headers))
         head = json.loads(headers)
         head = dict(zip(head[::2], head[1::2]))
         file = self.vm / unquote(path.removeprefix("/fs/raw/"))
@@ -196,11 +200,72 @@ def apps(folder):
         bridge.close()
 
 
+def switch(folder):
+    """Run apps turned on by hand, in a window started in a folder with someone's own apps and files folders."""
+    theirs = folder / "theirs"
+    mine = [theirs / name for name in ("apps/notes.txt", "apps/a.wasm", "apps/deep/b.txt", "files/c.part", "files/d.txt")]
+    for file in mine:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("mine")
+    (theirs / "apps/empty").mkdir(exist_ok=True)
+
+    def intact():
+        assert all(file.read_text() == "mine" for file in mine) and (theirs / "apps/empty").is_dir()
+        assert sum(1 for _ in theirs.rglob("*")) == len(mine) + 4, "something was written there"
+
+    bridge = Bridge(folder, apps_on=False, cwd=theirs)
+    try:
+        assert list(bridge.offers.get(timeout=20)) == ["display.card"]
+        bridge.set(page="settings")
+        time.sleep(1)
+        bridge.set(press="apps")   # no Apps row yet
+        until(lambda: "@press apps: not on the screen now" in list(bridge.said.queue), "answer about the hidden row")
+        bridge.set(press="apps.on")
+        assert "app.run" in bridge.offers.get(timeout=10)
+        bridge.ok("files.list")
+        assert bridge.ok("app.list")["apps"] == []
+        intact()
+        bridge.shot("settings")
+        bridge.set(press="apps")
+        until(lambda: bridge.ok("app.status")["state"] == "launcher", "launcher from the new row")
+        bridge.set(app="app.key")
+        until(lambda: bridge.ok("app.status")["state"] == "idle", "way out")
+        bridge.silent = True   # a download under way as the switch goes off
+        bridge.results[99], bridge.results[98] = queue.Queue(), queue.Queue()
+        module = bridge.vm / "workspace/x/app.wasm"
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.write_bytes(b"\0asm\1\0\0\0")
+        bridge.set(command='99 app.run {"path": "workspace/x"}')
+        bridge.set(command='98 app.install {"path": "workspace/x", "id": "x"}')
+        until(lambda: bridge.held, "download")   # the other waits for it
+        bridge.set(press="apps.on")
+        assert list(bridge.offers.get(timeout=10)) == ["display.card"]
+        bridge.silent = False
+        for held in bridge.held:
+            bridge._vm(*held)
+        for number in (98, 99):
+            assert bridge.results[number].get(timeout=15)["error"]["code"] == "refused"
+        intact()
+    finally:
+        bridge.close()
+    # Without a folder of its own, or one that can't be made, there are no apps to turn on.
+    bridge = Bridge(folder, apps_on=False, cwd=theirs, MUSE_SIM_APPS=str(theirs / "apps/notes.txt/no"))
+    try:
+        bridge.offers.get(timeout=20)
+        bridge.set(page="settings")
+        time.sleep(1)
+        bridge.set(press="apps.on")
+        assert list(bridge.offers.get(timeout=10)) == ["display.card"]
+        intact()
+    finally:
+        bridge.close()
+
+
 def main():
     sys.path.insert(0, str(SDK.parents[2] / "tests"))
     from test_wasm_apps import have_wasm_compiler
     keep = os.environ.get("MUSE_TEST_KEEP")
-    for test in (commands, apps):
+    for test in (commands, switch, apps):
         if test is apps and not have_wasm_compiler():
             print("no wasm compiler: apps not tested")
             continue

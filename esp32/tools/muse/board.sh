@@ -225,7 +225,7 @@ fi
 if [ "${MUSE_CHARM:-}" = 1 ]; then
     [ -f "devices/sdkconfig.muse-$profile-charm" ] || { echo "no charm overlay for $board" >&2; exit 1; }
     [ -z "${extra:-}" ] || { echo "MUSE_CHARM is the charm home on the gadget profile: build s3-gadget" >&2; exit 2; }
-    [ -z "${MUSE_CALLS:-}" ] || { echo "MUSE_CHARM takes calls through the phone: it doesn't build with MUSE_CALLS" >&2; exit 2; }
+    [ -z "${MUSE_CALLS:-}" ] || { echo "MUSE_CHARM has its live calls already: leave MUSE_CALLS out" >&2; exit 2; }
     # The charm home needs the gadget overlay's BLE audio and avatar face.
     [ -n "${gadget:-}" ] || defaults="$defaults;devices/sdkconfig.muse-$profile-gadget"
     B=$B-charm; defaults="$defaults;devices/sdkconfig.muse-$profile-charm"

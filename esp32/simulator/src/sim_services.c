@@ -32,6 +32,9 @@
 /* The preview drives modes directly; it has no call transport. */
 static bool s_in_call;
 bool muse_voice_in_call(void) { return s_in_call; }
+bool muse_voice_can_call(void) { return false; }   /* the Call control asks for a Live call (call=) */
+bool muse_input_call(void) { return false; }
+void muse_input_end_call(void) { s_in_call = false; }
 bool muse_voice_reply_waiting(void) { return false; }
 static bool s_sound_playing;   /* sound=true: Muse's sound.play clip plays */
 bool muse_voice_sound_playing(void) { return s_sound_playing; }
