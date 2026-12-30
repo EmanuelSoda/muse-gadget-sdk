@@ -45,3 +45,14 @@ typedef struct {
  * Initial placement, stationary noise and sampling gaps never wake. */
 bool muse_motion_update(muse_motion_core_t *s, muse_motion_sample_t a, uint32_t now_ms);
 void muse_motion_reset(muse_motion_core_t *s);
+
+/* A shake: the hand turning back hard at least four times within about a second. Works from 20 samples a second.
+ * Returns true once for each, then not again for 1.5 s. Start from zeros. */
+typedef struct {
+    int32_t rest[3];        /* gravity, slowly followed; milli-g */
+    int32_t last[3];        /* the last hard push */
+    uint32_t last_ms, seen_ms, done_ms;
+    uint8_t turns;
+    bool have, done;
+} muse_shake_t;
+bool muse_shake_update(muse_shake_t *s, muse_motion_sample_t a, uint32_t now_ms);

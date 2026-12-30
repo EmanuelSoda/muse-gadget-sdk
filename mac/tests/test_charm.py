@@ -412,7 +412,7 @@ def test_the_real_window_records_a_held_talk(tmp_path):
         await asyncio.sleep(0.6)
         window.set(stroke="up")
         await asyncio.sleep(0.6)
-        assert not heard, "Talk did something before the charm was connected"
+        assert heard == [("away", "")], "Talk before the charm is connected: only a word on the screen"
         window.set(ready=True)
         window.set(stroke=talk)
         await until(lambda: ("talk", "1") in heard)
@@ -427,7 +427,7 @@ def test_the_real_window_records_a_held_talk(tmp_path):
 
         window.set(face="idle")
         await asyncio.sleep(1)
-        window.set(stroke="233,300;up")   # a tap brings the controls back after the turn
+        window.set(stroke="233,30;up")   # a tap brings the controls back after the turn
         await asyncio.sleep(0.5)
         window.set(stroke="405,305")   # the green Call button, held
         await until(lambda: ("call", "1") in heard)
@@ -476,3 +476,19 @@ def test_the_last_look_shows_before_the_muse_answers(tmp_path, monkeypatch):
         charm.Kept().forget()
         assert not await gadget.restore()
     asyncio.run(asyncio.wait_for(scenario(), 40))
+
+
+def test_the_charms_needs_are_kept_for_next_time(tmp_path, monkeypatch):
+    window = Screen(tmp_path)
+    gadget, _, _ = make(window, tmp_path, monkeypatch)
+    gadget.restore_care()
+    assert not window.told   # none yet
+
+    async def events():
+        yield "care", "1 850 480 820 0 1 1798639200"
+        yield "care", "2 what is this"
+    window.events = events
+    monkeypatch.setattr(gadget, "stop", lambda: None)
+    asyncio.run(gadget.run_window())
+    gadget.restore_care()
+    assert window.told == [("care", "1 850 480 820 0 1 1798639200")]

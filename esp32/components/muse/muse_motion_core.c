@@ -190,3 +190,41 @@ bool muse_motion_update(muse_motion_core_t *s, muse_motion_sample_t raw, uint32_
     }
     return wake;
 }
+
+bool muse_shake_update(muse_shake_t *s, muse_motion_sample_t raw, uint32_t now)
+{
+    enum { PUSH = 700, GAP_MS = 400, TURNS = 4, QUIET_MS = 1500 };
+    const int32_t a[3] = { raw.x, raw.y, raw.z };
+    if (!s->have || (uint32_t)(now - s->seen_ms) > 500) {
+        *s = (muse_shake_t){ .have = true, .rest = { a[0], a[1], a[2] }, .done = s->done, .done_ms = s->done_ms };
+    }
+    s->seen_ms = now;
+    int64_t size = 0, with = 0;
+    int32_t push[3];
+    for (int i = 0; i < 3; i++) {
+        push[i] = a[i] - s->rest[i];
+        s->rest[i] += push[i] / 8;
+        size += (int64_t)push[i] * push[i];
+        with += (int64_t)push[i] * s->last[i];
+    }
+    if (s->done && (uint32_t)(now - s->done_ms) < QUIET_MS) {
+        s->turns = 0;
+        return false;
+    }
+    s->done = false;
+    if (s->turns && (uint32_t)(now - s->last_ms) > GAP_MS) {
+        s->turns = 0;
+    }
+    if (size < (int64_t)PUSH * PUSH || (s->turns && with >= 0)) {
+        return false;   /* not hard, or still the same way */
+    }
+    memcpy(s->last, push, sizeof(push));
+    s->last_ms = now;
+    if (++s->turns < TURNS) {
+        return false;
+    }
+    s->turns = 0;
+    s->done = true;
+    s->done_ms = now;
+    return true;
+}

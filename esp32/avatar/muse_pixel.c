@@ -1327,6 +1327,14 @@ void muse_pixel_render(const muse_pose_t *p)
         style = EYES_HAPPY;
         mouth = MOUTH_GRIN;
     }
+    if (p->dizzy > 0) {
+        style = EYES_X;
+        mouth = MOUTH_O;
+    } else if (p->asleep > 0) {
+        style = EYES_NORMAL;
+        open = 0;
+        mouth = MOUTH_SMILE;
+    }
 
     float gaze_x = s_eyes.gx;
     if (mode == MUSE_MODE_SPEAKING) gaze_x = clampf(gaze_x + speech.gaze, -1, 1);

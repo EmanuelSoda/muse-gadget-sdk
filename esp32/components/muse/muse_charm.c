@@ -138,10 +138,122 @@ typedef struct {
     int cx, cy;        /* the panel's center from the object's top left */
     uint32_t color;
     int fill;          /* 0-1000 */
+    charm_sign_t sign; /* in place of the icon */
 } rim_t;
 
-static rim_t s_rims[3];
+static rim_t s_rims[8];
 static size_t s_rim_n;
+
+void muse_charm_rims_reset(void)
+{
+    memset(s_rims, 0, sizeof(s_rims));
+    s_rim_n = 0;
+}
+
+void muse_charm_rim_point(int deg, int *x, int *y)
+{
+    *x = MID + px(RIM_R, (float)deg);
+    *y = MID + py(RIM_R, (float)deg);
+}
+
+static void draw_disc(lv_layer_t *layer, float cx, float cy, float r, uint32_t color, lv_opa_t opa)
+{
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = lv_color_hex(color);
+    d.bg_opa = opa;
+    d.radius = LV_RADIUS_CIRCLE;
+    lv_area_t a = { (int)lroundf(cx - r), (int)lroundf(cy - r), (int)lroundf(cx + r), (int)lroundf(cy + r) };
+    lv_draw_rect(layer, &d, &a);
+}
+
+static void draw_stroke(lv_layer_t *layer, float x0, float y0, float x1, float y1, int width, uint32_t color, lv_opa_t opa)
+{
+    lv_draw_line_dsc_t d;
+    lv_draw_line_dsc_init(&d);
+    d.color = lv_color_hex(color);
+    d.opa = opa;
+    d.width = width;
+    d.round_start = d.round_end = 1;
+    d.p1 = (lv_point_precise_t){ (lv_value_precise_t)lroundf(x0), (lv_value_precise_t)lroundf(y0) };
+    d.p2 = (lv_point_precise_t){ (lv_value_precise_t)lroundf(x1), (lv_value_precise_t)lroundf(y1) };
+    lv_draw_line(layer, &d);
+}
+
+void muse_charm_sign_draw(lv_layer_t *layer, charm_sign_t sign, int cx, int cy, int r, uint32_t color, uint32_t ground,
+                          int turn, lv_opa_t opa)
+{
+    float s = (float)r;
+    int line = r / 4 > 2 ? r / 4 : 2;
+    switch (sign) {
+    case CHARM_SIGN_HEART: {
+        draw_disc(layer, cx - 0.46f * s, cy - 0.32f * s, 0.5f * s, color, opa);
+        draw_disc(layer, cx + 0.46f * s, cy - 0.32f * s, 0.5f * s, color, opa);
+        lv_draw_triangle_dsc_t t;
+        lv_draw_triangle_dsc_init(&t);
+        t.color = lv_color_hex(color);
+        t.opa = opa;
+        t.p[0] = (lv_point_precise_t){ (lv_value_precise_t)lroundf(cx - 0.9f * s), (lv_value_precise_t)lroundf(cy - 0.08f * s) };
+        t.p[1] = (lv_point_precise_t){ (lv_value_precise_t)lroundf(cx + 0.9f * s), (lv_value_precise_t)lroundf(cy - 0.08f * s) };
+        t.p[2] = (lv_point_precise_t){ cx, (lv_value_precise_t)lroundf(cy + 0.95f * s) };
+        lv_draw_triangle(layer, &t);
+        break;
+    }
+    case CHARM_SIGN_COOKIE: {
+        static const float CHIP[][2] = { { -0.4f, -0.35f }, { 0.35f, -0.42f }, { 0.05f, 0.08f }, { -0.42f, 0.42f }, { 0.48f, 0.4f } };
+        draw_disc(layer, cx, cy, s, color, opa);
+        for (size_t i = 0; i < sizeof(CHIP) / sizeof(CHIP[0]); i++) {
+            draw_disc(layer, cx + CHIP[i][0] * s, cy + CHIP[i][1] * s, 0.15f * s, ground, opa);
+        }
+        break;
+    }
+    case CHARM_SIGN_BALL:
+        draw_disc(layer, cx, cy, s, color, opa);
+        for (int k = 0; k < 3; k++) {   /* seams from its middle */
+            float a = (turn + k * 120) * (float)M_PI / 180;
+            draw_stroke(layer, cx, cy, cx + 0.8f * s * cosf(a), cy + 0.8f * s * sinf(a), line, ground, opa);
+        }
+        break;
+    case CHARM_SIGN_MOON:
+        draw_disc(layer, cx - 0.1f * s, cy, 0.95f * s, color, opa);
+        draw_disc(layer, cx + 0.38f * s, cy - 0.28f * s, 0.76f * s, ground, opa);
+        break;
+    case CHARM_SIGN_DONE:
+        draw_stroke(layer, cx - 0.7f * s, cy + 0.05f * s, cx - 0.2f * s, cy + 0.55f * s, line + 1, color, opa);
+        draw_stroke(layer, cx - 0.2f * s, cy + 0.55f * s, cx + 0.75f * s, cy - 0.5f * s, line + 1, color, opa);
+        break;
+    case CHARM_SIGN_SWIRL: {
+        float x = (float)cx, y = (float)cy, a = turn * (float)M_PI / 180;
+        for (int k = 1; k <= 4; k++) {   /* half circles, each wider, their middles taking turns */
+            lv_draw_arc_dsc_t d;
+            lv_draw_arc_dsc_init(&d);
+            float off = k % 2 ? 0 : 0.25f * s;
+            d.center.x = (int)lroundf(x + off * cosf(a));
+            d.center.y = (int)lroundf(y + off * sinf(a));
+            d.radius = (uint16_t)lroundf(k * s / 4 + line / 2.0f);
+            d.width = line;
+            d.start_angle = norm(turn + (k % 2 ? 0 : 180));
+            d.end_angle = norm(turn + (k % 2 ? 180 : 360));
+            d.color = lv_color_hex(color);
+            d.opa = opa;
+            d.rounded = 1;
+            lv_draw_arc(layer, &d);
+        }
+        break;
+    }
+    case CHARM_SIGN_SPARK:
+        draw_stroke(layer, cx - s, cy, cx + s, cy, line, color, opa);
+        draw_stroke(layer, cx, cy - s, cx, cy + s, line, color, opa);
+        break;
+    case CHARM_SIGN_Z:
+        draw_stroke(layer, cx - 0.6f * s, cy - 0.7f * s, cx + 0.6f * s, cy - 0.7f * s, line, color, opa);
+        draw_stroke(layer, cx + 0.6f * s, cy - 0.7f * s, cx - 0.6f * s, cy + 0.7f * s, line, color, opa);
+        draw_stroke(layer, cx - 0.6f * s, cy + 0.7f * s, cx + 0.6f * s, cy + 0.7f * s, line, color, opa);
+        break;
+    default:
+        break;
+    }
+}
 
 static bool rim_hit(const rim_t *r, int x, int y)
 {
@@ -176,6 +288,11 @@ static void on_rim(lv_event_t *e)
         draw_band(layer, cx, cy, r->a0, r->a0 + 1 + (r->a1 - r->a0 - 1) * r->fill / 1000, RIM_OUT, RIM_THICK, 0xffffff,
                   LV_OPA_50);
     }
+    if (r->sign) {
+        int mid = (r->a0 + r->a1) / 2;
+        muse_charm_sign_draw(layer, r->sign, cx + px(RIM_R, (float)mid), cy + py(RIM_R, (float)mid), RIM_ICON / 2 - 2,
+                             CHARM_INK, r->color, 270, LV_OPA_COVER);
+    }
 }
 
 lv_obj_t *muse_charm_rim(lv_obj_t *parent, int mid_deg, int span_deg, muse_icon_t icon, uint32_t color)
@@ -188,6 +305,7 @@ lv_obj_t *muse_charm_rim(lv_obj_t *parent, int mid_deg, int span_deg, muse_icon_
     r->a1 = mid_deg + span_deg / 2;
     r->color = color;
     r->fill = 0;
+    r->sign = CHARM_SIGN_NONE;
     lv_area_t box = arc_box(r->a0, r->a1, RIM_R, RIM_R, RIM_THICK / 2 + 2);
     lv_area_t outer = arc_box(r->a0, r->a1, RIM_IN, RIM_OUT, 2);
     if (outer.x1 < box.x1) box.x1 = outer.x1;
@@ -217,6 +335,16 @@ static rim_t *rim_of(const lv_obj_t *obj)
         if (s_rims[i].obj == obj) return &s_rims[i];
     }
     return NULL;
+}
+
+void muse_charm_rim_sign(lv_obj_t *rim, charm_sign_t sign)
+{
+    rim_t *r = rim_of(rim);
+    if (r) {
+        r->sign = sign;
+        lv_obj_set_flag(r->icon, LV_OBJ_FLAG_HIDDEN, sign != CHARM_SIGN_NONE);
+        lv_obj_invalidate(r->obj);
+    }
 }
 
 void muse_charm_rim_set(lv_obj_t *rim, muse_icon_t icon, uint32_t color)
@@ -562,9 +690,11 @@ static uint16_t sample(const uint16_t *src, int w, int h, float sx, float sy, fl
     return n ? (uint16_t)((r + n / 2) / n << 11 | (g + n / 2) / n << 5 | (b + n / 2) / n) : 0;
 }
 
+static int s_face_high = PANEL - CHARM_FACE_TOP;   /* the still character's height, at rest */
+
 void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
 {
-    int x0 = 0, x1 = w - 1, y0 = 0;
+    int x0 = 0, x1 = w - 1, y0 = 0, y1 = h - 1;
     bool cut = plain_corners(src, w);
     if (cut) {
         mark_background(src, mask, w, h);
@@ -581,6 +711,14 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
             for (int x = 0; x < w; x++) n += mask[y * w + x] != 2;
             if (n > most) {
                 y0 = y;
+                break;
+            }
+        }
+        for (int y = h - 1; y > y0; y--) {
+            int n = 0;
+            for (int x = 0; x < w; x++) n += mask[y * w + x] != 2;
+            if (n > most) {
+                y1 = y;
                 break;
             }
         }
@@ -608,19 +746,25 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
     } else {
         x0 = y0 = 0;
         x1 = w - 1;
+        y1 = h - 1;
     }
     float scale = (float)CHARM_FACE_W / (x1 - x0 + 1);
     if (scale > SCALE_MAX) scale = SCALE_MAX;
     float step = 1 / scale, mid = (x0 + x1 + 1) / 2.0f, disc = w * w / 4.0f, edge = (float)w * w / 4;
+    /* One shorter than the room for it stands on the panel's bottom, not above it. */
+    float top = cut ? h - (y1 - y0 + 1) * scale : CHARM_FACE_TOP;
+    if (top < CHARM_FACE_TOP) top = CHARM_FACE_TOP;
+    s_face_high = h - (int)top;
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
             uint16_t *o = &dst[y * w + x];
             *o = 0;
             float dx = x + 0.5f - w / 2.0f, dy = y + 0.5f - h / 2.0f;
-            if (y < CHARM_FACE_TOP || dx * dx + dy * dy > edge) {
-                continue;   /* above it, or off the round panel */
+            /* Not cut to the round panel here: drawn smaller, its lower corners come into view (pose). */
+            if (y < top || (!cut && dx * dx + dy * dy > edge)) {
+                continue;
             }
-            float sx = mid + (x - w / 2.0f) * step, sy = y0 + (y - CHARM_FACE_TOP) * step;
+            float sx = mid + (x - w / 2.0f) * step, sy = y0 + (y - top) * step;
             if (!cut) {
                 float ex = sx + step / 2 - w / 2.0f, ey = sy + step / 2 - h / 2.0f;
                 if (ex * ex + ey * ey > disc) continue;
@@ -644,7 +788,7 @@ static uint16_t *s_live, *s_from;     /* drawn; what the fade started from */
 static uint32_t s_live_at, s_fade_at;
 static bool s_fading;
 static float s_lean, s_tall;          /* eased towards the mode's */
-static float s_zoom = 1, s_aside;     /* ...and the place's */
+static float s_zoom = 1, s_aside, s_drop;   /* ...and the place's */
 static int s_live_key;                /* the pose drawn */
 static lv_area_t s_drawn;             /* the box the last pose filled */
 static charm_clip_kind_t s_clip = CHARM_CLIPS;   /* playing; CHARM_CLIPS: the still */
@@ -687,6 +831,10 @@ uint16_t *muse_charm_live(const uint16_t *rest)
         }
     }
     memcpy(s_live, rest, PANEL * PANEL * sizeof(uint16_t));
+    for (int y = 0; y < PANEL; y++) {   /* pose() leaves what's off the round panel */
+        int dy = y - MID, chord = (int)sqrtf((float)(MID * MID - dy * dy));
+        for (int x = 0; x < MID - chord; x++) s_live[y * PANEL + x] = s_live[y * PANEL + PANEL - 1 - x] = 0;
+    }
     s_drawn = (lv_area_t){ 0, 0, PANEL - 1, PANEL - 1 };
     s_live_key = -1;
     return s_live;
@@ -700,14 +848,16 @@ static inline uint32_t mix(uint32_t a, uint32_t b, uint32_t w)
 }
 static inline uint16_t pack(uint32_t v) { return (uint16_t)(v | v >> 16); }
 
-/* The w x h picture drawn with its bottom at the panel's: `zoom` times its size, `aside` px from the middle, its top
+#define PAGE_ROOM 215   /* what shows of it under a reply */
+
+/* The w x h picture drawn with its bottom s_drop px under the panel's: `zoom` times its size, `aside` px from the middle, its top
  * `lean` px further, `tall` times as high and a little thinner for it. `fade` of 32 of what the fade started from.
  * Returns the box to redraw. */
 static lv_area_t pose(const uint16_t *src, int w, int h, float zoom, float aside, float lean, float tall, uint32_t fade)
 {
     float kx = zoom * (1 - (tall - 1) * 0.5f), ky = zoom * tall, high = h * zoom;
     int half = (int)(w * kx / 2 + fabsf(lean)) + 2;
-    lv_area_t box = { MID + (int)aside - half, PANEL - (int)(h * ky) - 1, MID + (int)aside + half, PANEL - 1 };
+    lv_area_t box = { MID + (int)aside - half, PANEL + (int)s_drop - (int)(h * ky) - 1, MID + (int)aside + half, PANEL - 1 };
     if (box.x1 < 0) box.x1 = 0;
     if (box.y1 < 0) box.y1 = 0;
     if (box.x2 > PANEL - 1) box.x2 = PANEL - 1;
@@ -724,14 +874,14 @@ static lv_area_t pose(const uint16_t *src, int w, int h, float zoom, float aside
     for (int y = all.y1; y < PANEL; y++) {
         uint16_t *out = s_live + y * PANEL;
         const uint16_t *was = s_from ? s_from + y * PANEL : out;
-        float sy = h - 1 - (PANEL - 1 - y) / ky;
+        float sy = h - 1 - (PANEL - 1 + s_drop - y) / ky;
         int dy = y - MID, y0 = (int)floorf(sy);
         int chord = (int)sqrtf((float)(MID * MID - dy * dy));   /* the round panel's: nothing past it shows */
         int x1 = MID - chord > all.x1 ? MID - chord : all.x1, x2 = MID + chord < all.x2 ? MID + chord : all.x2;
         bool off = y0 < 0 || y0 >= h;
         const uint16_t *a = off ? src : src + y0 * w, *b = y0 + 1 < h ? a + w : a;
         uint32_t fy = off ? 0 : (uint32_t)((sy - y0) * 32);
-        float up = (PANEL - 1 - y) / high;
+        float up = (PANEL - 1 + s_drop - y) / high;
         int32_t sx = (int32_t)((w / 2.0f + (x1 - MID - aside - lean * up * up) / kx) * 65536);
         for (int x = x1; x <= x2; x++, sx += step) {
             uint32_t v = 0;
@@ -765,20 +915,163 @@ static void fade_start(uint32_t now)
     }
 }
 
-/* The animation for the mode, and its picture now. */
-static const uint16_t *clip_now(muse_mode_t mode, float happy, uint32_t now)
+/* ---- what was done to it */
+
+static charm_react_t s_react;
+static uint32_t s_react_at;
+static float s_toward;
+
+static charm_clip_kind_t react_clip(charm_react_t r)
 {
-    static bool tapped;
+    return r == CHARM_POKED ? CHARM_CLIP_WAVE : r == CHARM_PLAYING ? CHARM_CLIP_PLAY : r == CHARM_CHEERING ? CHARM_CLIP_CHEER
+                                                                                                            : CHARM_CLIPS;
+}
+
+static uint32_t react_ms(charm_react_t r)
+{
+    static const uint16_t MS[] = { [CHARM_POKED] = 1400, [CHARM_TICKLED] = 1300, [CHARM_DIZZY] = 3000,
+                                   [CHARM_EATING] = 2400, [CHARM_PLAYING] = 3200, [CHARM_CHEERING] = 2400 };
+    charm_clip_kind_t k = react_clip(r);
+    if ((r == CHARM_PLAYING || r == CHARM_CHEERING) && s_clips[k].px) {
+        return (uint32_t)(s_clips[k].n * s_clips[k].ms);
+    }
+    return r == CHARM_NAPPING ? UINT32_MAX : MS[r];
+}
+
+void muse_charm_react(charm_react_t what, int toward)
+{
+    s_react = what;
+    s_react_at = lv_tick_get();
+    s_toward = (float)toward;
+}
+
+charm_react_t muse_charm_reacting(uint32_t *ms)
+{
+    uint32_t t = lv_tick_elaps(s_react_at);
+    if (s_react != CHARM_CALM && t >= react_ms(s_react)) {
+        s_react = CHARM_CALM;
+    }
+    if (ms) *ms = t;
+    return s_react;
+}
+
+bool muse_charm_reaction_clip(void)
+{
+    charm_clip_kind_t k = react_clip(s_react);
+    return k != CHARM_CLIPS && s_clips[k].px;
+}
+
+/* What the reaction adds to the pose. */
+static void react_pose(float *lean, float *tall)
+{
+    uint32_t ms;
+    charm_react_t r = muse_charm_reacting(&ms);
+    if (r == CHARM_CALM) {
+        return;
+    }
+    float t = ms / 1000.0f, left = 1 - (float)ms / react_ms(r), turn = 2 * (float)M_PI * t;
+    switch (r) {
+    case CHARM_POKED: {   /* pressed down, then a spring */
+        float q = expf(-3.6f * t);
+        *tall -= 0.22f * q * cosf(15 * t);
+        *lean += 22 * s_toward * q;
+        break;
+    }
+    case CHARM_TICKLED:
+        *lean += 19 * sinf(turn / 0.24f) * left;
+        *tall += 0.035f * fabsf(sinf(turn / 0.24f)) * left;
+        break;
+    case CHARM_DIZZY:
+        *lean += 66 * sinf(turn / 0.95f) * sqrtf(left);
+        *tall += 0.05f * sinf(turn / 0.5f) * left;
+        break;
+    case CHARM_EATING:
+        if (t < 0.7f) {   /* reaches for it, then chews */
+            *lean += 14 * s_toward * sinf(t / 0.7f * (float)M_PI);
+            *tall += 0.05f * t / 0.7f;
+        } else {
+            *tall -= 0.06f * fabsf(sinf((t - 0.7f) * 9)) * (left > 0.15f ? 1 : left / 0.15f);
+        }
+        break;
+    case CHARM_PLAYING:
+    case CHARM_CHEERING:
+        if (!muse_charm_reaction_clip()) {
+            *tall += 0.11f * fabsf(sinf((float)M_PI * t / 0.4f)) - 0.04f;
+            *lean += 15 * sinf(turn / 1.6f) * (left > 0.1f ? 1 : left / 0.1f);
+        }
+        break;
+    default:   /* asleep: slow breaths, its head to one side */
+        *lean += 12;
+        *tall += 0.022f * sinf(turn / 4.6f) - 0.05f;
+        break;
+    }
+}
+
+int muse_charm_sway(void)
+{
+    uint32_t ms;
+    charm_react_t r = muse_charm_reacting(&ms);
+    float lean = 0, tall = 0;
+    if (r == CHARM_DIZZY || r == CHARM_TICKLED) {
+        react_pose(&lean, &tall);
+    }
+    return (int)lroundf(lean / 2);
+}
+
+/* The account's picture is what shows: it was drawn just now. */
+static bool live_shown(void)
+{
+    return s_live && s_live_at && lv_tick_elaps(s_live_at) < 700;
+}
+
+void muse_charm_head(int *x, int *y, float *size)
+{
+    if (live_shown()) {
+        *x = MID + (int)(s_aside + s_lean * 0.7f);
+        *y = PANEL + (int)(s_drop - (s_clip == CHARM_CLIPS ? s_face_high * 0.75f : 282) * s_zoom * (1 + s_tall));
+        *size = s_zoom;
+    } else {   /* the built-in one */
+        *x = MID + muse_charm_sway();
+        *y = CHARM_PIXEL_TOP + 62;
+        *size = 0.5f;
+    }
+}
+
+bool muse_charm_at(int x, int y)
+{
+    if (!live_shown()) {
+        return abs(x - MID) < 84 && y >= CHARM_PIXEL_TOP && y < CHARM_PIXEL_TOP + 226;
+    }
+    enum { NEAR = 14 };   /* a finger is wide, and black eyes are the character too */
+    int hit = 0;
+    for (int dy = -NEAR; dy <= NEAR; dy += 4) {
+        for (int dx = -NEAR; dx <= NEAR; dx += 4) {
+            int px_x = x + dx, px_y = y + dy;
+            if (px_x >= 0 && px_y >= 0 && px_x < PANEL && px_y < PANEL) hit += s_live[px_y * PANEL + px_x] != 0;
+        }
+    }
+    return hit >= 12;
+}
+
+/* The animation for the mode, and its picture now. */
+static const uint16_t *clip_now(muse_mode_t mode, uint32_t now)
+{
+    static uint32_t begun;   /* the reaction whose animation started last */
     charm_clip_kind_t want = mode == MUSE_MODE_THINKING ? CHARM_CLIP_WORK
                              : mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING ? CHARM_CLIP_TALK : CHARM_CLIP_IDLE;
-    if (want == CHARM_CLIP_IDLE && s_clips[CHARM_CLIP_WAVE].px) {
-        const charm_clip_t *c = &s_clips[CHARM_CLIP_WAVE];
-        bool waving = s_clip == CHARM_CLIP_WAVE && (int)((now - s_clip_at) / c->ms) < c->n;
-        if (waving || (happy > 0 && !tapped)) want = CHARM_CLIP_WAVE;
+    if (want == CHARM_CLIP_IDLE) {
+        charm_react_t r = muse_charm_reacting(NULL);
+        charm_clip_kind_t own = react_clip(r);
+        bool once = s_clip >= CHARM_CLIP_WAVE && s_clip < CHARM_CLIPS &&
+                    (int)((now - s_clip_at) / s_clips[s_clip].ms) < s_clips[s_clip].n;
+        if (once && r != CHARM_DIZZY && r != CHARM_EATING) want = s_clip;   /* to its end */
+        if (own != CHARM_CLIPS && s_clips[own].px && s_react_at != begun) {
+            begun = s_react_at;
+            want = own;
+        }
     }
-    tapped = happy > 0;
     if (!s_clips[want].px) want = CHARM_CLIP_IDLE;
-    if (!s_clips[want].px) want = CHARM_CLIPS;
+    if (!s_clips[want].px || muse_charm_reacting(NULL) == CHARM_NAPPING) want = CHARM_CLIPS;
     if (want != s_clip) {
         fade_start(now);
         s_clip = want;
@@ -797,12 +1090,12 @@ static const uint16_t *clip_now(muse_mode_t mode, float happy, uint32_t now)
     return c->px + (size_t)i * c->w * c->h;
 }
 
-void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, charm_place_t place, float level,
-                          float happy)
+void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, charm_place_t place, float level)
 {
-    static const struct { float zoom, aside; } PLACES[] = {
-        [CHARM_AT_REST] = { 1, 0 }, [CHARM_AT_TALK] = { 0.9f, -26 },
-        [CHARM_AT_CONTROLS] = { 0.68f, 0 }, [CHARM_AT_REPLY] = { 0.54f, 0 },
+    /* Smaller to make room, it also sinks: its body keeps running off the round edge, whatever its shape. */
+    static const struct { float zoom, aside, drop; } PLACES[] = {
+        [CHARM_AT_REST] = { 1, 0, 0 }, [CHARM_AT_TALK] = { 0.93f, -20, 6 },
+        [CHARM_AT_CONTROLS] = { 0.84f, 0, 28 }, [CHARM_AT_REPLY] = { 0.84f, 0, 102 },
     };
     /* Its laptop reaches the animation's edge: that goes past the panel's. */
     static const float WORK_ZOOM = 1.1f, WORK_ASIDE = 15;
@@ -810,7 +1103,7 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
     if (!s_live) {
         return;
     }
-    const uint16_t *frame = s_stream.px ? s_stream.px : clip_now(mode, happy, now);
+    const uint16_t *frame = s_stream.px ? s_stream.px : clip_now(mode, now);
     /* The decoder rests while there's voice to hear or play, and stops when memory is short: its last picture then
      * moves as the still does. */
     static uint32_t stream_rev, stream_at;
@@ -819,11 +1112,18 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
         stream_at = now;
     }
     bool rests = s_stream.px && (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING || now - stream_at > STREAM_MS);
-    if ((!frame || rests) && since < LIVE_MS) {
+    charm_react_t react = muse_charm_reacting(NULL);
+    if (react == CHARM_NAPPING) {
+        frame = NULL;
+    }
+    if ((!frame || rests) && since < (react != CHARM_CALM && react != CHARM_NAPPING ? LIVE_MS / 2 : LIVE_MS)) {
         return;
     }
     s_live_at = now;
-    float zoom = PLACES[place].zoom, aside = PLACES[place].aside;
+    float zoom = PLACES[place].zoom, aside = PLACES[place].aside, drop = PLACES[place].drop;
+    if (!frame && drop > 0) {   /* a short one is out of the way already */
+        drop = LV_CLAMP(0, s_face_high * zoom - PAGE_ROOM, drop);
+    }
     if (s_clip == CHARM_CLIP_WORK && place == CHARM_AT_REST) {
         zoom = WORK_ZOOM;
         aside = WORK_ASIDE;
@@ -831,7 +1131,9 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
     float near = 1 - expf(-(float)(since > 200 ? 200 : since) / 110);
     s_zoom += (zoom - s_zoom) * near;
     s_aside += (aside - s_aside) * near;
+    s_drop += (drop - s_drop) * near;
     if (fabsf(zoom - s_zoom) < 0.002f) s_zoom = zoom;
+    if (fabsf(drop - s_drop) < 0.3f) s_drop = drop;
     if (fabsf(aside - s_aside) < 0.3f) s_aside = aside;
     level = level < 0 ? 0 : level > 1 ? 1 : level;
     float lean = 0, tall = 1 + 0.012f * wave(now, 3800);   /* breathing */
@@ -862,11 +1164,10 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
             break;
         }
         }
-        if (happy > 0) {   /* tapped: a wiggle */
-            lean = lean * (1 - happy) + 15 * happy * wave(now, 420);
-            tall += 0.045f * happy * fabsf(wave(now, 420));
-            ease = 0.7f;
-        }
+    }
+    if (react != CHARM_CALM) {
+        react_pose(&lean, &tall);
+        ease = react == CHARM_NAPPING ? 0.2f : 0.75f;
     }
     s_lean += (lean - s_lean) * ease;
     s_tall += ((tall - 1) - s_tall) * ease;
@@ -875,13 +1176,13 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
         fade = 32 - (now - s_fade_at) * 32 / FADE_MS;
     }
     int key = (int)((((uint32_t)(lroundf(s_lean * 4) + 128) & 255) << 23) ^ ((uint32_t)lroundf(s_tall * 1000 + 100) << 14) ^
-                    ((uint32_t)lroundf(s_zoom * 500) << 5) ^ (uint32_t)lroundf(s_aside + 64) ^
-                    ((s_stream.px ? s_stream.rev : (uint32_t)(frame ? s_clip_i + 1 : 0)) * 2654435761u >> 1));
+                    ((uint32_t)lroundf(s_zoom * 500) << 5) ^ (uint32_t)lroundf(s_aside + 64) ^ ((uint32_t)lroundf(s_drop) << 9) ^
+                    ((s_stream.px && frame ? s_stream.rev : (uint32_t)(frame ? s_clip_i + 1 : 0)) * 2654435761u >> 1));
     if (key == s_live_key && !s_fading) {
         return;
     }
     s_live_key = key;
-    lv_area_t c, box = s_stream.px ? pose(frame, s_stream.w, s_stream.h, s_zoom * CHARM_CLIP_PX / s_stream.w, s_aside, s_lean,
+    lv_area_t c, box = s_stream.px && frame ? pose(frame, s_stream.w, s_stream.h, s_zoom * CHARM_CLIP_PX / s_stream.w, s_aside, s_lean,
                                           1 + s_tall, fade)
                        : frame ? pose(frame, s_clips[s_clip].w, s_clips[s_clip].h, s_zoom, s_aside, s_lean, 1 + s_tall, fade)
                              : pose(rest, PANEL, PANEL, s_zoom, s_aside, s_lean, 1 + s_tall, fade);

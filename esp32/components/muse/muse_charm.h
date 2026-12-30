@@ -20,6 +20,8 @@
  * and thick colored controls that follow the rim beside the keys they stand
  * for, and it makes room for them. While it listens, a sound wave and a
  * microphone sit at the top right; a reply reads above it, under a small tag.
+ * It answers a touch and a shake, and has needs to look after
+ * (muse_charm_play.c, muse_care.h).
  *
  * CONFIG_MUSE_UI_CHARM in firmware; MUSE_SIM_UI=charm in the simulator, which
  * has every board in one program. muse_home.c and muse_ui.c ask
@@ -53,6 +55,8 @@ extern "C" {
 #define CHARM_INK    0x1a1204   /* icons on the controls */
 #define CHARM_TEXT   0xffffff
 #define CHARM_DIM    0xb9bac6
+#define CHARM_PINK   0xff86ad
+#define CHARM_NIGHT  0x9d86ff
 
 /* Rows on the 466 px panel. */
 #define CHARM_FACE_W     340   /* the character's width */
@@ -85,6 +89,20 @@ void muse_charm_rim_set(lv_obj_t *rim, muse_icon_t icon, uint32_t color);
 void muse_charm_rim_fill(lv_obj_t *rim, int permille);
 /* Whether the screen point is on the control. */
 bool muse_charm_rim_at(const lv_obj_t *rim, int x, int y);
+/* Before a home is built: the last one's controls are gone with it. */
+void muse_charm_rims_reset(void);
+
+/* Small pictures drawn from shapes: on a control in place of its icon, and around the character. */
+typedef enum {
+    CHARM_SIGN_NONE, CHARM_SIGN_HEART, CHARM_SIGN_COOKIE, CHARM_SIGN_BALL, CHARM_SIGN_MOON, CHARM_SIGN_DONE,
+    CHARM_SIGN_SWIRL, CHARM_SIGN_SPARK, CHARM_SIGN_Z,
+} charm_sign_t;
+/* r: half its size; ground: the color behind it (the moon's bite); turn: degrees (the swirl's). */
+void muse_charm_sign_draw(lv_layer_t *layer, charm_sign_t sign, int cx, int cy, int r, uint32_t color, uint32_t ground,
+                          int turn, lv_opa_t opa);
+void muse_charm_rim_sign(lv_obj_t *rim, charm_sign_t sign);
+/* The middle of the band at an angle, from the panel's top left. */
+void muse_charm_rim_point(int deg, int *x, int *y);
 
 /* The turn's layer, over the home. */
 void muse_charm_turn_build(lv_obj_t *face);
@@ -114,6 +132,8 @@ typedef enum {
     CHARM_CLIP_TALK,    /* listening and speaking (else idle's) */
     CHARM_CLIP_WORK,    /* thinking */
     CHARM_CLIP_WAVE,    /* once, for a tap */
+    CHARM_CLIP_PLAY,    /* once, for a game */
+    CHARM_CLIP_CHEER,   /* once, when it has all it needs */
     CHARM_CLIPS
 } charm_clip_kind_t;
 typedef struct {
@@ -137,10 +157,50 @@ typedef enum {
 
 /* The placed picture, moving (LVGL's task). muse_charm_live takes a copy to
  * draw from, NULL without the memory; the tick draws the pose for the mode,
- * the voice's level and a tap (happy, 0-1). */
+ * the voice's level and what was done to it (muse_charm_react). */
 uint16_t *muse_charm_live(const uint16_t *rest);
-void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, charm_place_t place, float level,
-                          float happy);
+void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, charm_place_t place, float level);
+
+/* What was done to it. Each plays once over whatever it is doing, but the nap, which lasts until CHARM_CALM. */
+typedef enum {
+    CHARM_CALM,
+    CHARM_POKED,     /* touched on the head: squashes and springs back, with hearts */
+    CHARM_TICKLED,   /* on the body: giggles */
+    CHARM_DIZZY,     /* shaken: sways, swirls round its head */
+    CHARM_EATING,
+    CHARM_PLAYING,
+    CHARM_CHEERING,
+    CHARM_NAPPING,
+} charm_react_t;
+void muse_charm_react(charm_react_t what, int toward);   /* toward: the side, -1 to 1 */
+charm_react_t muse_charm_reacting(uint32_t *ms);         /* ...and for how long already; LVGL's task */
+bool muse_charm_reaction_clip(void);                     /* its own animation shows it */
+/* Whether the character is at the screen point, as drawn now. */
+bool muse_charm_at(int x, int y);
+/* Its head: the middle, and the size of the character (1: at rest). */
+void muse_charm_head(int *x, int *y, float *size);
+/* How far to one side the reaction has the built-in character now, which has no pose() to bend. */
+int muse_charm_sway(void);
+
+/*
+ * Playing with it (muse_charm_play.c): what a tap on the home does, the
+ * drawings around the character, and the care page: three needs in the
+ * clock's place, with Feed, Play, Nap and Done on the rim. LVGL's task, but
+ * muse_charm_shaken().
+ */
+void muse_charm_play_build(lv_obj_t *home, int talk_deg, int speaker_deg, int call_deg);
+/* A tap at the screen point, the home idle. True: the character's, or the care page's. */
+bool muse_charm_play_tap(int x, int y);
+/* Every frame the face shows; free: the home is idle and in view. */
+void muse_charm_play_tick(bool free, bool controls_up);
+bool muse_charm_care_on(void);
+void muse_charm_care_open(bool on);
+lv_obj_t *muse_charm_care_button(void);     /* the rim control that opens it, the home's to show */
+const char *muse_charm_care_mood(void);
+/* As kept (muse_care.h's line): a saved one, or a scenario's. */
+bool muse_charm_care_set(const char *line);
+/* The gadget was shaken. Any task. */
+void muse_charm_shaken(void);
 
 /* Settings > Character's two discs: the Muse's (its picture small, from the
  * last placed one shown, muse_charm_thumb_set) and the built-in one's. */
@@ -177,9 +237,22 @@ static inline void muse_charm_place(uint16_t *s, uint8_t *m, uint16_t *d, int w,
 }
 static inline uint16_t *muse_charm_live(const uint16_t *r) { (void)r; return NULL; }
 typedef enum { CHARM_AT_REST, CHARM_AT_TALK, CHARM_AT_CONTROLS, CHARM_AT_REPLY } charm_place_t;
-static inline void muse_charm_live_tick(lv_obj_t *i, const uint16_t *r, muse_mode_t m, charm_place_t p, float l, float h)
+typedef enum { CHARM_CALM, CHARM_DIZZY, CHARM_NAPPING } charm_react_t;
+static inline charm_react_t muse_charm_reacting(uint32_t *ms) { (void)ms; return CHARM_CALM; }
+static inline int muse_charm_sway(void) { return 0; }
+static inline void muse_charm_rims_reset(void) { }
+static inline void muse_charm_play_build(lv_obj_t *h, int t, int s, int c) { (void)h; (void)t; (void)s; (void)c; }
+static inline bool muse_charm_play_tap(int x, int y) { (void)x; (void)y; return false; }
+static inline void muse_charm_play_tick(bool f, bool c) { (void)f; (void)c; }
+static inline bool muse_charm_care_on(void) { return false; }
+static inline void muse_charm_care_open(bool on) { (void)on; }
+static inline lv_obj_t *muse_charm_care_button(void) { return NULL; }
+static inline const char *muse_charm_care_mood(void) { return ""; }
+static inline bool muse_charm_care_set(const char *l) { (void)l; return false; }
+static inline void muse_charm_shaken(void) { }
+static inline void muse_charm_live_tick(lv_obj_t *i, const uint16_t *r, muse_mode_t m, charm_place_t p, float l)
 {
-    (void)i; (void)r; (void)m; (void)p; (void)l; (void)h;
+    (void)i; (void)r; (void)m; (void)p; (void)l;
 }
 static inline void muse_charm_stream_set(const uint16_t *p, int w, int h, uint32_t r)
 {

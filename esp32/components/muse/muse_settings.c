@@ -146,6 +146,17 @@ static void save_str(const char *key, const char *v)
     nvs_commit(s_nvs);
 }
 
+void muse_settings_care(char *out, size_t size)
+{
+    out[0] = '\0';
+    load_str("care", out, size);
+}
+
+void muse_settings_set_care(const char *line)
+{
+    save_str("care", line);
+}
+
 /* A hand-set token, checked: an error means the store doesn't hold it. REMOVE_FAILED: NVS stored the new value;
  * only removing the old record failed. */
 static esp_err_t token_store(const char *v)

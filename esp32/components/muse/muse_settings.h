@@ -118,6 +118,10 @@ bool muse_settings_speaker_on(void);    /* off: replies are shown, not played */
 int muse_settings_mic_gain(void);       /* dB, 0..MUSE_MIC_GAIN_MAX */
 int muse_settings_brightness(void);     /* muse_settings_brightness_min()..100 */
 int muse_settings_sleep_s(void);        /* 0 = never */
+/* The charm's needs (muse_care.h), as one line: "" while none is kept. */
+void muse_settings_care(char *out, size_t size);
+void muse_settings_set_care(const char *line);
+
 #if CONFIG_MUSE_MOTION_GESTURES
 #if CONFIG_MUSE_SCREEN_ROTATION
 int muse_settings_orientation(void);

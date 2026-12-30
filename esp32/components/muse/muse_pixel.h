@@ -40,6 +40,8 @@ typedef struct {
     float happy;     /* 0..1 pet reaction */
     float working;   /* 0 or 1 in THINKING: a call's Muse is busy on work it was asked
                       * for, nothing playing. A renderer that ignores it shows THINKING. */
+    float dizzy;     /* 0 or 1: shaken; a renderer may ignore it and the next */
+    float asleep;    /* 0 or 1: napping, eyes shut */
 } muse_pose_t;
 
 /* Accent colour of a mode (for the surrounding UI), as 0xRRGGBB. */

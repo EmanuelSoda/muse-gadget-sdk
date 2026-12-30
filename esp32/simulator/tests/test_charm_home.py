@@ -32,6 +32,8 @@ BASE = "clock=10:24\nbattery=82\nusb=false\nwifi=connected\nble=connected\npaire
 TALK, SPEAKER, CALL, WAVE, MIC = (50, 155), (416, 155), (400, 341), (420, 108), (438, 178)
 ALONE = "advance=7000\n"   # the controls are gone
 RING = (233, 463)
+HEART, WHITE = (0xFF, 0x86, 0xAD), (0xFF, 0xFF, 0xFF)
+NAP, FOOD = (400, 341), (171, 106)   # Nap in Call's place; the bottom of food's ring
 
 
 def picture(path, background):
@@ -58,6 +60,11 @@ def near(got, want, what, by=14):
     assert all(abs(a - b) <= by for a, b in zip(got, want)), f"{what}: {got}, not {want}"
 
 
+def found(at, color, by=8):
+    """The color, around the character's head."""
+    return any(all(abs(a - b) <= by for a, b in zip(at((x, y)), color)) for x in range(80, 390, 2) for y in range(50, 200, 2))
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -76,8 +83,30 @@ def main():
             for what, place in (("Talk", TALK), ("Speaker", SPEAKER), ("Call", (425, 290))):
                 near(at(place), (0, 0, 0), f"{what} at rest")
             near(at((233, 130)), FIGURE, "the character's top, at rest")
-            at = render(folder, face + ALONE + "tap=233,300\n")
-            near(at(TALK), YELLOW, "Talk after a tap")
+            idle = face + "face=idle\n" + ALONE
+            at = render(folder, idle + "tap=233,30\nadvance=600\n")
+            near(at(TALK), YELLOW, "Talk after a tap beside the character")
+            for x, y in ((230, 462), (234, 462), (150, 440), (316, 440)):   # smaller, it still ends at the round edge
+                near(at((x, y)), FIGURE, f"the character at {x},{y}, smaller")
+            # On the character, a tap is for it: it squashes, and nothing else comes up.
+            at = render(folder, idle + "tap=233,200\n")
+            near(at(TALK), (0, 0, 0), "Talk after a tap on the character")
+            assert found(at, HEART), "no hearts for a tap"
+            at = render(folder, idle + "shake=1\n")
+            assert found(at, WHITE, 70), "no swirls for a shake"
+            # The care page: Feed fills its ring; a nap dims the character; Done goes back.
+            care = idle + "care=1 300 480 820 0 1 0\n"
+            opened = care + "tap=233,30\nadvance=600\ntap=22,300\nadvance=700\n"
+            at = render(folder, opened)
+            near(at(NAP), (0x9D, 0x86, 0xFF), "Nap")
+            near(at(FOOD), (0x2A, 0x2A, 0x32), "food, not half", 40)
+            near(render(folder, opened + "tap=50,130\nadvance=300\n")(FOOD), YELLOW, "food after a meal", 40)
+            near(render(folder, opened + "tap=444,300\nadvance=1500\n")((233, 420)), tuple(v * 120 // 255 for v in FIGURE),
+                 "the character, asleep")
+            near(render(folder, opened + "tap=22,300\nadvance=500\n")(CALL), GREEN, "Call after Done")
+            # Hungry, it asks: a tap on that opens the page too.
+            near(render(folder, idle + "care=1 100 480 820 0 1 0\nadvance=300\ntap=351,104\nadvance=700\n")(NAP),
+                 (0x9D, 0x86, 0xFF), "Nap, by what it asks for")
         at = render(folder, face + "face=thinking\nadvance=600\n")
         near(at(CALL), (0, 0, 0), "Call while it works")
         at = render(folder, face + "advance=500\nspeaker=false\n")
