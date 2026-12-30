@@ -37,8 +37,10 @@ the Muse app too.
 
 ## Limits
 
-- macOS can't advertise the manufacturer data other gadgets send, and may show
-  the Mac's own name on the phone instead of `MuseGadgetXXXXXX`.
+- macOS leaves 8 characters for the name beside the service id, so the Mac
+  advertises as `MG-XXXXX`; the apps list gadgets by that prefix too. It can't
+  advertise the manufacturer data other gadgets send, and the phone may show
+  the Mac's own name.
 - Turns are held-to-talk voice notes. Live calls aren't supported.
 
 ## Tests

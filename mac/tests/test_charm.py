@@ -195,6 +195,14 @@ def test_a_question_is_answered_with_the_muses_picture_voice_and_words(tmp_path,
     asyncio.run(asyncio.wait_for(scenario(), 40))
 
 
+def test_the_apps_list_the_name_and_it_goes_out_whole():
+    from test_identity import _app_gadget_id   # how the Muse apps read a name
+    ident = identity.Identity("02:00:00:ab:cd:ef")
+    name = charm.ble_name(ident.ble_name)
+    assert _app_gadget_id(name) == "BCDEF"
+    assert len(name) <= 8
+
+
 def test_muse_can_run_nothing():
     assert charm.NoCommands().run("system.run", {"command": "id"})["ok"] is False
 

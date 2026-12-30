@@ -34,6 +34,7 @@ import io
 import logging
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -77,6 +78,18 @@ It has no commands besides this guide.
 # ---- pairing ---------------------------------------------------------------
 
 
+def ble_name(node_id: str) -> str:
+    """The name the Mac advertises: short enough to go out whole.
+
+    The Muse apps list a gadget by its name: "MuseGadget" or "MG-", then
+    anything (linux/tests/test_identity.py). Beside the 128-bit service id
+    CoreBluetooth has room for 8 characters of name, so the Linux client's
+    MuseGadgetXXXXXX would be cut to MuseGadg and never listed. The apps read
+    the node id from get_device_info, not from here.
+    """
+    return "MG-" + node_id[-5:].upper()
+
+
 class MacBleServer:
     """ble_server.BleServer's interface, over the Charm Bluetooth helper.
 
@@ -89,7 +102,8 @@ class MacBleServer:
     OPEN_S = 60   # time to answer macOS's own Bluetooth question
 
     def __init__(self, local_name, on_write, on_disconnect) -> None:
-        self._name, self._on_write, self._on_disconnect = local_name, on_write, on_disconnect
+        self._name = ble_name(local_name)
+        self._on_write, self._on_disconnect = on_write, on_disconnect
         self._mtu = MAX_PACKET_BYTES + 3
         self._proc = None
         self._ready = threading.Event()
@@ -97,6 +111,7 @@ class MacBleServer:
         self._error = ""
 
     def open(self) -> None:
+        self._end_earlier()
         self._folder = tempfile.TemporaryDirectory()
         to, back = (os.path.join(self._folder.name, name) for name in ("to", "back"))
         os.mkfifo(to, 0o600)
@@ -111,6 +126,11 @@ class MacBleServer:
         if not self._ready.wait(self.OPEN_S) or self._error:
             self._close()
             raise BluetoothUnavailable(self._error or "Bluetooth didn't start in time.")
+
+    def _end_earlier(self) -> None:
+        """End a helper an earlier run left behind (one paused with Ctrl-Z, say): it would still advertise, and
+        nothing would answer the phone."""
+        subprocess.run(["/usr/bin/pkill", "-f", "Charm Bluetooth.app/Contents/MacOS/ble_peripheral"], check=False)
 
     def _read(self) -> None:
         for line in io.TextIOWrapper(io.BufferedReader(self._out), errors="replace"):
@@ -198,7 +218,7 @@ def pair_if_needed() -> bool:
         print(f"""
 Pairing is open for {window.timeout_s // 60} minutes. In the Muse app on your phone:
   1. Settings > Devices > Developer mode: turn on "Allow community devices".
-  2. Settings > Devices > + (Add Device), and choose {window.ble_name}
+  2. Settings > Devices > + (Add Device), and choose {ble_name(window.ble_name)}
      (it may show under this Mac's name).
   3. Say yes to the community device warning, and pick the Wi-Fi network shown.
 """, flush=True)
@@ -532,6 +552,7 @@ def main() -> int:
         (config.state_dir() / config.SDK_TOKEN_FILE).unlink(missing_ok=True)
         print("Forgotten on this Mac. Remove the device in the Muse app too (Settings > Devices).")
         return 0
+    signal.signal(signal.SIGTSTP, signal.default_int_handler)   # Ctrl-Z quits too: paused, it couldn't answer
     try:
         if not pair_if_needed():
             return 1
