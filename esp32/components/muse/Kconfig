@@ -740,6 +740,17 @@ menu "Muse"
             Montserrat 28, or Montserrat 48 where a board's overlay turns
             LV_FONT_MONTSERRAT_48 on (about 94 KB).
 
+    config MUSE_UI_CHARM
+        bool "The charm home"
+        depends on MUSE_BOARD_M5STACK_STOPWATCH && MUSE_UI_PANEL_TYPE && MUSE_GADGET_BLE_AUDIO && !MUSE_REALTIME_VOICE
+        default n
+        help
+            Another look for the home (muse_charm.h): the clock at the top,
+            the character at the bottom and thick colored controls along the
+            rim, beside the keys they stand for. Listening, thinking and
+            replies are drawn to match. The picture from the user's Muse
+            account (MUSE_AVATAR_FACE) has its plain background cut away.
+
     choice MUSE_UI_LANGUAGE
         prompt "Language of the screen's own text"
         depends on MUSE_ENABLED && !MUSE_UI_FREEINK

@@ -21,6 +21,7 @@
 #include "muse_mic_ring.h"
 #include "muse_touch.h"
 #include "muse_turn_dot.h"
+#include "muse_type.h"
 #include "sdkconfig.h"
 #if CONFIG_MUSE_GADGET_BLE_AUDIO
 #include "mg_ble.h"
@@ -53,6 +54,7 @@
 #include "muse_ble.h"
 #include "muse_audio.h"
 #include "muse_board.h"
+#include "muse_charm.h"
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
 #include "muse_call.h"
 #include "muse_subs.h"
@@ -296,6 +298,8 @@ static bool s_mic_ring_ready;   /* muse_mic_ring.h: painted at flush (on_flush_s
  * over everything LVGL draws (the top layer's cover and pairing card too)
  * and takes no touches.
  */
+static bool s_charm_meter;   /* the charm home's listening meter is on show (charm_sync) */
+
 static void ring_fill(uint8_t *row, int x, int w, int a, int b, bool swapped)
 {
     if (a < x) a = x;
@@ -308,7 +312,7 @@ static void ring_fill(uint8_t *row, int x, int w, int a, int b, bool swapped)
 
 static void on_flush_start(lv_event_t *e)
 {
-    bool ring = muse_mic_ring_on();
+    bool ring = muse_mic_ring_on() && !s_charm_meter;   /* the charm home's meter says it there */
     bool dot = muse_turn_dot_shown() != MUSE_TURN_DOT_OFF;   /* the turn dot: the same way, after the ring */
     if (!ring && !dot) {
         return;
@@ -403,7 +407,7 @@ static void turn_dot_sync(void)
         return;   /* nothing painted at flush yet */
     }
     muse_turn_dot_kind_t kind = muse_turn_dot_kind(muse_state_mode(NULL));
-    if (s_avatar_up && s_avatar_std) {
+    if (s_avatar_up && (s_avatar_std || muse_charm_on())) {
         kind = MUSE_TURN_DOT_OFF;   /* Muse's own thinking and speaking show it */
     }
     /* No dot in a realtime voice call: its screens stay as the call has them. */
@@ -782,7 +786,7 @@ static bool s_face_bg_reply;   /* a reply's page holds the face: Pixel Muse and 
 /* The avatar face is drawn now (LVGL task). */
 static bool face_bg_up(void)
 {
-    return s_face_bg_buf && !s_face_bg_reply;
+    return s_face_bg_buf && (!s_face_bg_reply || muse_charm_on());   /* the charm home's reads above the character */
 }
 
 static void face_bg_visibility(void)
@@ -1853,6 +1857,24 @@ static const char *caption_label_tail(const char *text)
 
 static void update_control_hints(muse_mode_t mode);
 
+/* The charm home's picture sinks to make room for a reply, and comes back. */
+static void sink_face_t(void *obj, int32_t y)
+{
+    lv_obj_align(obj, LV_ALIGN_CENTER, 0, y);
+}
+
+static void sink_face(int y)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_face_bg);
+    lv_anim_set_exec_cb(&a, sink_face_t);
+    lv_anim_set_values(&a, lv_obj_get_style_y(s_face_bg, 0), y);
+    lv_anim_set_duration(&a, ANSWER_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+}
+
 /* Switches to answer layout `which`, or back to the usual one for -1. */
 static void set_answer(int which)
 {
@@ -1878,6 +1900,9 @@ static void set_answer(int which)
     }
     s_face_bg_reply = l != NULL;   /* a reply's text reads on black, not over the picture */
     face_bg_visibility();
+    if (muse_charm_on()) {
+        sink_face(l ? CHARM_REPLY_DROP : 0);
+    }
     if (l) {
         lv_obj_set_style_transform_scale_x(s_reply_lbl, l->scale * 256, 0);
         lv_obj_set_style_transform_scale_y(s_reply_lbl, l->scale * 256, 0);
@@ -2329,6 +2354,26 @@ static void layout_read(int size)
         l->scale = s_w >= 400 && !muse_board->rim_controls ? 2 : 1;
 #endif
     }
+    if (muse_charm_on()) {
+        /* Large type in a page between the pill and the character; Medium is this home's own size. */
+        static lv_font_t charm_copies[MUSE_TEXT_XLARGE + 1][2];
+        const lv_font_t *const fonts[] = {
+            [MUSE_TEXT_XSMALL] = &lv_font_montserrat_16,
+            [MUSE_TEXT_SMALL] = &lv_font_montserrat_20,
+            [MUSE_TEXT_MEDIUM] = &lv_font_montserrat_28,
+            [MUSE_TEXT_LARGE] = muse_type(s_h)->date,
+            [MUSE_TEXT_XLARGE] = muse_type(s_h)->date,
+        };
+        l->own_font = true;
+        l->font = reply_font(fonts[size], charm_copies[size]);
+        l->scale = 1;
+        int cw = lv_font_get_glyph_width(l->font, 'M', ' ');
+        int pitch = lv_font_get_line_height(l->font) + CAPTION_LINE_SPACE;
+        set_reply_box(l, CHARM_PAGE_W / cw, (CHARM_PAGE_BOTTOM - CHARM_PAGE_TOP + CAPTION_LINE_SPACE) / pitch,
+                      CHARM_PAGE_TOP - s_h / 2, cw, pitch);
+        l->w = CHARM_PAGE_W;   /* wrapped by its pixels, not by columns of the widest letter */
+        return;
+    }
     int ring_in = s_ring_in, top = s_read_top;
     int cw = lv_font_get_glyph_width(l->font, 'M', ' ') * l->scale;
     int pitch = (lv_font_get_line_height(l->font) + CAPTION_LINE_SPACE) * l->scale;
@@ -2434,6 +2479,11 @@ static void build_answer(lv_obj_t *face, int ring_in)
     s_read_art = l->y + l->px / 2 - ART_BLANK_ROWS * MINI_CELL_PX;
     s_spk_x = spk_x;
     s_spk_y = spk_y;
+    if (muse_charm_on()) {
+        /* Pixel Muse small at the bottom, as the picture is. */
+        l->px = MUSE_PX_W * 2;
+        l->y = CHARM_FACE_TOP + CHARM_REPLY_DROP + 14 + l->px / 2 - s_h / 2;
+    }
     s_read_top = read_top_under(spk_y);
     layout_read(muse_settings_text_size());
     ESP_LOGI(TAG, "reply pages: %d x %d heard", s_answers[ANSWER_HEARD].cols, s_answers[ANSWER_HEARD].lines);
@@ -2992,11 +3042,17 @@ static void build_screen(void)
     /* Same rule as the state label: a square 128 px screen centres Muse over
      * these rows, so there's nowhere to put this without covering the face. */
     lv_obj_set_flag(s_name_lbl, LV_OBJ_FLAG_HIDDEN, s_small && !s_tall && s_h < 200);
+    if (s_home && muse_charm_on()) {
+        lv_obj_remove_flag(face, LV_OBJ_FLAG_SCROLLABLE);   /* the sunk picture runs past it; swipes still reach the pager */
+    }
     if (s_home) {
         /* The home's date / state line says these (muse_home.c). */
         lv_obj_add_flag(s_state_lbl, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_name_lbl, LV_OBJ_FLAG_HIDDEN);
         muse_home_build(face, &s_hg);
+        if (muse_charm_on()) {
+            muse_charm_turn_build(face);
+        }
     }
     /* Muse's status shows only in the state label (update_status): a face
      * without it doesn't wake for an approval. */
@@ -3207,6 +3263,7 @@ static void face_bg_sync(void)
     if (!s_face_bg) {
         return;
     }
+    muse_charm_thumb_sync();
     uintptr_t v = atomic_exchange(&s_face_bg_next, (uintptr_t)0);
     if (!v) {
         return;
@@ -3225,6 +3282,9 @@ static void face_bg_sync(void)
         lv_image_cache_drop(&s_face_bg_dsc);   /* the same descriptor, new pixels: nothing cached of the old */
         lv_image_set_src(s_face_bg, &s_face_bg_dsc);
         s_face_bg_buf = next;
+        if (muse_charm_on()) {
+            muse_charm_thumb_set(next);
+        }
     } else {
         lv_image_set_src(s_face_bg, NULL);
         s_face_bg_buf = NULL;
@@ -3636,7 +3696,8 @@ static void update_control_hints(muse_mode_t mode)
     settings = settings || muse_passcode_ui_locked_face() || muse_passcode_ui_covering();   /* locked: no key hints */
     lv_obj_t *const icons[3] = { s_ptt_hint, s_spk_hint, s_pwr_hint };
     for (int i = 0; i < 3; i++) {
-        lv_obj_set_flag(icons[i], LV_OBJ_FLAG_HIDDEN, settings || rim_under_reply(i));
+        /* The charm home's rim controls stand for the keys. */
+        lv_obj_set_flag(icons[i], LV_OBJ_FLAG_HIDDEN, settings || rim_under_reply(i) || muse_charm_on());
     }
 #if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH_FAMILY && CONFIG_MUSE_REALTIME_VOICE
     show_call_hints();
@@ -4102,7 +4163,8 @@ static void update_chrome(float now)
                 /* None on the Settings list either (the cards
                  * run to the bottom), nor on the locked face (its lock glyph
                  * takes their place, muse_home.c), nor while "Bench" shows. */
-                lv_obj_set_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN, (page && (subpage || s_home)) || locked || bench);
+                lv_obj_set_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN, (page && (subpage || s_home)) || locked || bench ||
+                                    (muse_charm_on() && active == s_face));   /* the character has their place */
             }
             s_shown_page = shown;
         }
@@ -4721,7 +4783,7 @@ static void update_status(muse_mode_t mode, float now)
 #endif
     if (s_reply_lbl) {
         /* The speaker picks the layout, even mid-reply: the voice task pages to fit. */
-        int layout = muse_board->audio_init && muse_settings_speaker_on() ? ANSWER_HEARD : ANSWER_READ;
+        int layout = muse_board->audio_init && muse_settings_speaker_on() && !muse_charm_on() ? ANSWER_HEARD : ANSWER_READ;
 #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
         if (reviewing) layout = ANSWER_READ;
 #endif
@@ -4792,7 +4854,7 @@ static void update_status(muse_mode_t mode, float now)
     }
     if (fresh) {
         lv_obj_t *lbl = answer >= 0 ? s_reply_lbl : s_caption_lbl;
-        muse_theme_set_style_text_color(lbl, lv_color_hex(activity ? accent : COLOR_CAPTION), 0);
+        muse_theme_set_style_text_color(lbl, lv_color_hex(activity ? accent : muse_charm_on() ? CHARM_TEXT : COLOR_CAPTION), 0);
         if (answer >= 0) lv_obj_set_style_text_font(lbl, s_answers[answer].font, 0);
 #if CONFIG_MUSE_CJK_FONT || CONFIG_MUSE_LATIN_FONT
         if (s_long) {
@@ -4836,6 +4898,7 @@ static void update_status(muse_mode_t mode, float now)
              * the centre, whether the height is odd or even. */
             int cy = muse_voice_in_call() ? s_read_top + l->scale * (height / 2)
                                           : l->top + l->h / 2;
+            if (muse_charm_on()) cy = l->top + height / 2;   /* from the top down */
             lv_obj_align(lbl, LV_ALIGN_CENTER, 0, cy);
         }
 #if CONFIG_MUSE_SMALL_FULL_REPLY
@@ -4863,6 +4926,39 @@ static void update_status(muse_mode_t mode, float now)
     }
 #endif
     update_power(now);
+}
+
+/* The charm home's turn, once a frame has the face still and uncovered. */
+static void charm_turn(muse_mode_t mode)
+{
+    if (!s_home || !muse_charm_on()) {
+        return;
+    }
+    bool other = muse_passcode_ui_locked_face() || muse_voice_in_call();
+#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+    other = other || muse_call_active();   /* a call has its own look, and the red ring */
+#endif
+    if (!other) {
+        s_avatar_up = true;   /* the layer shows the turn: no turn dot */
+    }
+    char name[48];
+    muse_link_face_label(name, sizeof(name));
+    muse_charm_turn_tick(other ? MUSE_MODE_IDLE : mode, s_level,
+                         s_reply_lbl && !lv_obj_has_flag(s_reply_lbl, LV_OBJ_FLAG_HIDDEN), name);
+    muse_home_set_listening(muse_charm_listening());
+}
+
+/* The meter stands in for the mic ring only while it's really on show: anything over the face, or the face slid
+ * away, and the ring is back. */
+static void charm_sync(void)
+{
+    bool meter = s_avatar_up && !s_dark && muse_charm_listening() && !muse_passcode_ui_covering();
+    if (meter != s_charm_meter) {
+        s_charm_meter = meter;
+        if (muse_mic_ring_on()) {
+            invalidate_ring();
+        }
+    }
 }
 
 static volatile bool s_snapshot;
@@ -5236,7 +5332,12 @@ static void frame_tick_body(void)
     }
     if (s_tv && lv_obj_get_scroll_x(s_tv) != lv_obj_get_x(s_face)) {
         /* Off screen, or sliding to or from settings: hold still so the
-         * slide gets the whole frame time. */
+         * slide gets the whole frame time. A listening meter whose turn is
+         * over goes, though: it mustn't slide back in. */
+        if (muse_charm_listening() && mode != MUSE_MODE_LISTENING) {
+            muse_charm_turn_tick(MUSE_MODE_IDLE, 0, false, "");
+            muse_home_set_listening(false);
+        }
         return;
     }
 
@@ -5251,6 +5352,7 @@ static void frame_tick_body(void)
         /* The avatar face: no Pixel Muse to draw, so the turn shows
          * on the turn dot (s_avatar_up stays false). */
         update_status(mode, now);
+        charm_turn(mode);
         return;
     }
     s_avatar_up = true;
@@ -5383,6 +5485,7 @@ static void frame_tick_body(void)
     }
 
     update_status(mode, now);
+    charm_turn(mode);
 }
 
 #define MODE_WATCH_MS 15   /* how soon the face answers a mode change: about one refresh */
@@ -5540,10 +5643,12 @@ static void frame_tick(lv_timer_t *timer)
 #if CONFIG_MUSE_PERF
     int64_t t0 = esp_timer_get_time();
     frame_tick_body();
+    charm_sync();
     turn_dot_sync();
     muse_perf_ui_tick(esp_timer_get_time() - t0);
 #else
     frame_tick_body();
+    charm_sync();
     turn_dot_sync();
 #endif
 }

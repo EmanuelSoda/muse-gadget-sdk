@@ -34,6 +34,12 @@ static void *s_tv, *s_face;
 static void send_snapshot(void) {}
 static void image_sync(void) {}
 static void face_bg_sync(void) {}
+/* The charm home (simulator/tests/test_charm_home.py) is off here. */
+static void charm_turn(muse_mode_t m) { (void)m; }
+static void charm_sync(void) {}
+static bool muse_charm_listening(void) { return false; }
+static void muse_charm_turn_tick(muse_mode_t m, float l, bool t, const char *n) { (void)m; (void)l; (void)t; (void)n; }
+static void muse_home_set_listening(bool on) { (void)on; }
 static bool face_bg_up(void) { return false; }   /* the avatar face (mg_face.h): off here */
 static void run_posted(void) {}   /* muse_ui_run_in_lvgl's slot: nothing posted here */
 static void image_hide_locked(void) {}

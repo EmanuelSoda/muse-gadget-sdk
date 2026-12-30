@@ -44,6 +44,7 @@
 #include "mg_face_core.h"
 #include "mg_face_jpeg.h"
 #include "muse_board.h"
+#include "muse_charm.h"
 #include "muse_bootguard.h"
 #include "muse_home.h"
 #include "muse_ui.h"
@@ -460,6 +461,21 @@ static uint16_t *face_render(const uint8_t *jpeg, size_t len, face_size_t size, 
     if (*why) {
         free(px);
         return NULL;
+    }
+    if (muse_charm_on()) {
+        /* The charm home places the character under its text: no Size, no scrim. */
+        uint16_t *placed = FACE_MALLOC((size_t)w * h * sizeof(uint16_t));
+        uint8_t *mask = FACE_MALLOC((size_t)w * h);
+        if (placed && mask) {
+            muse_charm_place(px, mask, placed, w, h);
+        } else {
+            free(placed);
+            placed = NULL;
+            *why = "out of memory";
+        }
+        free(mask);
+        free(px);
+        return placed;
     }
     face_band_t bands[8];
     int n = face_bands(w, h, bands, 8);
@@ -1630,6 +1646,7 @@ static void face_forget_now(void)
         muse_ui_face_bg_set(NULL);
         s_shown = false;
     }
+    muse_charm_thumb_forget();   /* Settings > Character's small one */
     face_plain_apply(false);
     face_pixel_identity(NULL, false, false);   /* its pixel pack hides too, until a stored face's key returns */
 }

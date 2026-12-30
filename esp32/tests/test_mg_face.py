@@ -1965,6 +1965,7 @@ static void face_pixel_identity_locked(const uint8_t key[32], bool ok, bool stor
 static bool face_pixel_export_wait(void) { return true; }
 static atomic_bool s_forget_export_stuck;
 static void face_kick(void) {}
+__attribute__((unused)) static void muse_charm_thumb_forget(void) { }
 static void muse_ui_face_bg_set(uint16_t *px) { s_picture = px != NULL; free(px); }
 static void face_apply(uint16_t *px) { if (px) { muse_ui_face_bg_set(px); s_shown = true; } }
 
@@ -3421,6 +3422,7 @@ static void show_give(SemaphoreHandle_t lock) { CHECK(lock == &s_show_obj && s_s
  * handed over under a Pick that doesn't show it is stale. */
 static uint16_t *s_home, *s_call;
 static unsigned s_handoffs, s_stale;
+__attribute__((unused)) static void muse_charm_thumb_forget(void) { }
 static void muse_ui_face_bg_set(uint16_t *px) { s_stale += px && s_pick != FACE_PICK_AVATAR; free(s_home); s_home = px; s_handoffs++; }
 static void muse_ui_face_plain_set(uint16_t *px)
 {
@@ -3801,6 +3803,7 @@ static uint16_t *s_home, *s_call;
 static unsigned s_stale, s_sets;
 static bool s_hold_first;
 static void hand_over_hold(void);
+__attribute__((unused)) static void muse_charm_thumb_forget(void) { }
 static void muse_ui_face_bg_set(uint16_t *px)
 {
     pthread_mutex_lock(&s_mux);

@@ -105,6 +105,13 @@ unavailable, Status, Settings and its pages) into `OUT_DIR/<code>/`.
 audio, so it draws the face, not the v1.0 home, and has no passcode or Live
 call. Its Sound page (the buzzer) and its weather and notification cards
 aren't in the simulator.
+`MUSE_SIM_UI=charm` with `MUSE_SIM_BOARD=stopwatch` shows the StopWatch's other
+home, the charm home (`components/muse/muse_charm.h`, `CONFIG_MUSE_UI_CHARM` in
+firmware): the clock at the top, the account's picture cut from its background
+at the bottom, and Talk, Speaker and Call along the rim. `avatar_face=` takes
+the picture as the account has it, scaled to the panel; the placing is the
+firmware's own.
+`MUSE_SIM_ROTATION=1|2|3` starts the StopWatch as saved turned by that many quarters clockwise.
 Scenario keys it adds:
 `clock=HH:MM[/24]|none`, `call=none|asked|connecting|live|unavailable`,
 `talk=both|screen|button` (Settings > Talk; the simulator starts on both, the firmware on button), `bench.out=true|false` (the bench switch on for the connected central: "Bench" in the top row), `subs=TEXT` (a muted reply's subtitles as the phone sends them, all shown now; `subs.ms=N` paces its words), `subs.more=TEXT` (the same reply's next words: the tall band grows and scrolls), `subs=off`, `volume=N` (as restored at boot: no change shown), `phone.volume=N` and `bench.volume=N` (a speaker change made from outside, the phone's set_settings or the console's `vol=N`: the gadget shows it), `device.volume=N` (the gadget's own change), `ssid=NAME` (Wi-Fi connected to NAME: the Status row's name, to

@@ -208,6 +208,7 @@ static bool muse_passcode_ui_locked_face(void) { return false; }   /* test_muse_
 static bool muse_passcode_ui_covering(void) { return false; }
 static bool covered[3];   /* under the reply's page showing (rim_under_reply) */
 static bool rim_under_reply(int i) { return covered[i]; }
+static bool muse_charm_on(void) { return false; }   /* its rim controls: simulator/tests/test_charm_home.py */
 ''' + function(cls.ui, 'update_control_hints') + r'''
 int main(void) {
     for(int m = MUSE_MODE_BOOT; m <= MUSE_MODE_OFF; ++m) {

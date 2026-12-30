@@ -268,6 +268,7 @@ target_sources(muse_simulator PRIVATE
     "${MUSE_COMPONENT_DIR}/muse_mic_ring.c"
     "${MUSE_COMPONENT_DIR}/muse_turn_dot.c"
     "${MUSE_COMPONENT_DIR}/muse_home.c"
+    "${MUSE_COMPONENT_DIR}/muse_charm.c"
     "${MUSE_COMPONENT_DIR}/muse_status_conn.c"
     "${MUSE_COMPONENT_DIR}/muse_icons.c"
     "${MUSE_COMPONENT_DIR}/muse_type.c"
@@ -762,6 +763,12 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py"
                 --binary "$<TARGET_FILE:muse_simulator>"
     )
+    add_test(
+        NAME muse_simulator_charm_home
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_charm_home.py"
+                "$<TARGET_FILE:muse_simulator>"
+    )
     set(MUSE_SIM_TEST_ENVIRONMENT
         "SDL_VIDEODRIVER=dummy"
         "SDL_AUDIODRIVER=dummy"
@@ -778,7 +785,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
             "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1"
         )
     endif()
-    set_tests_properties(muse_simulator_headless muse_ring_clip_widths PROPERTIES
+    set_tests_properties(muse_simulator_headless muse_simulator_charm_home muse_ring_clip_widths PROPERTIES
         ENVIRONMENT "${MUSE_SIM_TEST_ENVIRONMENT}"
         TIMEOUT 60
     )
@@ -807,6 +814,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
         ${MUSE_TYPE_FONTS}
         "${MUSE_COMPONENT_DIR}/muse_icons.c"
         "${MUSE_COMPONENT_DIR}/muse_home.c"
+        "${MUSE_COMPONENT_DIR}/muse_charm.c"
         "${MUSE_COMPONENT_DIR}/../muse_gadget_ble/haptics/mg_haptics.c"
         "${MUSE_COMPONENT_DIR}/../muse_gadget_ble/haptics/mg_haptic_test.c"
     )

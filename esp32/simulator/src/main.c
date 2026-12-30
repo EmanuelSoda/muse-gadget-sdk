@@ -1270,6 +1270,10 @@ int main(int argc, char **argv)
     muse_state_init();
     muse_state_set_power(&s_power);
     muse_board = sim_board_get();
+    const char *turn = getenv("MUSE_SIM_ROTATION");
+    if (turn && muse_board->set_rotation) {
+        muse_settings_set_rotation(atoi(turn));   /* as saved before a restart */
+    }
     int pre_w = 0, pre_h = 0;
     /* Images need PSRAM: a board without it (the C6) has none, as on the device. */
     bool images = muse_ui_image_size(&pre_w, &pre_h);

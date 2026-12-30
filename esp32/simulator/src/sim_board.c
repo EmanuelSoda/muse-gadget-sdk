@@ -16,6 +16,7 @@
 
 #include "sim_board.h"
 #include "sim_platform.h"
+#include "muse_charm.h"
 #include "muse_home.h"
 
 #include "lvgl.h"   /* with LV_USE_SDL, LVGL 9.6 declares its SDL driver here */
@@ -192,6 +193,8 @@ const muse_board_t *sim_board_get(void)
         s_board.speaker_hint = (muse_button_hint_t){ LV_ALIGN_CENTER, 144, -110 };
         s_board.power_hint = (muse_button_hint_t){ LV_ALIGN_CENTER, -134, 134 };
         s_board.set_rotation = sim_set_rotation;
+        const char *ui = getenv("MUSE_SIM_UI");
+        muse_charm_set(ui && !strcmp(ui, "charm"));   /* as CONFIG_MUSE_UI_CHARM */
     } else if (which && !strcmp(which, "w175")) {
         s_board.name = "Waveshare S3 1.75C Simulator";
         s_board.oled = true;

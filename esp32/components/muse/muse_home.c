@@ -31,6 +31,7 @@
 #include "muse_battery.h"
 #include "muse_ble.h"
 #include "muse_board.h"
+#include "muse_charm.h"
 #include "muse_clock.h"
 #include "muse_icons.h"
 #include "muse_input.h"
@@ -95,6 +96,10 @@ static int s_line_y;
 static int s_line_caps_top;   /* the state line's capitals' top */
 static uint32_t s_line_color = UINT32_MAX;   /* its color as last set (a rebuild resets it) */
 static lv_obj_t *s_state;     /* not set up: "Open Muse app" */
+/* The charm home (muse_charm.h): Talk is a control too, and one title stands in for the clock when there's news. */
+static lv_obj_t *s_talk, *s_title, *s_top;
+static bool s_listening;      /* the listening meter has the top: no text or Call under it */
+#define SOUND_OFF_MS 3000     /* "Sound off" holds the title this long */
 static bool s_token = true;   /* a device token is stored (the last tick's) */
 
 static uint32_t s_caption_version;
@@ -204,6 +209,15 @@ void muse_home_geom(int w, int h, bool round, int corner_px, muse_home_geom_t *g
     g->name_top = g->date_top;
     g->button_y = g->muse_y;
     g->button_x = pr(dx);
+    if (muse_charm_on()) {
+        /* The clock between the rim controls, the character from CHARM_FACE_TOP down. */
+        g->time_top = 62;
+        g->date_top = 128;
+        g->date_caps = 16;
+        g->muse_px = 256;
+        g->muse_y = CHARM_FACE_TOP + 8 + g->muse_px / 2 - MUSE_INK_ROW0 * g->muse_px / 64 - h / 2;
+        g->hold_d = 230;
+    }
 }
 
 /* ---- the top row: Wi-Fi, Bluetooth, battery ----------------------- */
@@ -621,6 +635,9 @@ bool muse_home_talk_at(int x, int y)
         return false;   /* the call's shown controls take it */
     }
 #endif
+    if (muse_charm_rim_at(s_talk, x, y)) {
+        return true;
+    }
     lv_area_t a;
     lv_obj_get_coords(s_hold, &a);
     long r2 = (long)(a.x2 - a.x1 + 1), dx = 2L * x + 1 - (a.x1 + a.x2 + 1), dy = 2L * y + 1 - (a.y1 + a.y2 + 1);
@@ -649,6 +666,11 @@ void muse_home_touch_lost(void)
 static void show_speaker(void)
 {
     bool on = muse_settings_speaker_on();
+    if (muse_charm_on()) {
+        muse_charm_rim_set(s_spk, on ? MUSE_ICON_VOLUME_UP : MUSE_ICON_VOLUME_OFF,
+                           !on ? CHARM_RED : muse_board->rim_talk_blue ? CHARM_YELLOW : CHARM_BLUE);
+        return;
+    }
     lv_obj_set_style_bg_color(s_spk, lv_color_hex(on ? COLOR_SPEAKER : COLOR_MUTED), 0);
     muse_icon_set(s_spk_icon, on ? MUSE_ICON_VOLUME_UP : MUSE_ICON_VOLUME_OFF,
                   muse_icon_button_glyph(s_g.button_d), 0xffffff);
@@ -808,11 +830,27 @@ static void show_call(void)
 {
     bool ready = call_ready();
     bool pressed = s_call_press.down && !s_call_press.fired;
+    if (muse_charm_on()) {
+        muse_charm_rim_set(s_call, muse_call_active() ? MUSE_ICON_CALL_END : MUSE_ICON_CALL,
+                           !ready ? CHARM_OFF : muse_call_active() ? CHARM_RED : CHARM_GREEN);
+        return;
+    }
     /* In a call it's End call: the red disc with call_end. */
     uint32_t bg = !ready ? COLOR_CALL_OFF : muse_call_active() ? 0xe0393b : pressed ? COLOR_CALL_PRESSED : COLOR_CALL;
     lv_obj_set_style_bg_color(s_call, lv_color_hex(bg), 0);
     muse_icon_set(s_call_icon, muse_call_active() ? MUSE_ICON_CALL_END : MUSE_ICON_CALL,
                   muse_icon_button_glyph(s_g.button_d), ready ? 0xffffff : COLOR_CALL_OFF_ICON);
+}
+
+/* The hold's progress, 0-1000; < 0: none. */
+static void call_progress(int permille)
+{
+    if (!s_call_ring) {
+        muse_charm_rim_fill(s_call, permille < 0 ? 0 : permille);
+        return;
+    }
+    if (permille >= 0) lv_arc_set_value(s_call_ring, permille);
+    lv_obj_set_flag(s_call_ring, LV_OBJ_FLAG_HIDDEN, permille < 0);
 }
 
 static void on_call(lv_event_t *e)
@@ -830,8 +868,7 @@ static void on_call(lv_event_t *e)
             lv_indev_get_point(lv_indev_active(), &s_call_press.at);
         }
         if (call_ready()) {
-            lv_arc_set_value(s_call_ring, 0);
-            lv_obj_remove_flag(s_call_ring, LV_OBJ_FLAG_HIDDEN);
+            call_progress(0);
         }
         show_call();
         break;
@@ -843,16 +880,16 @@ static void on_call(lv_event_t *e)
             /* A swipe that began on the button is a swipe, however long it stays down.
              * Consumed: no call, and no "Hold to call" at the lift. */
             s_call_press.fired = true;
-            lv_obj_add_flag(s_call_ring, LV_OBJ_FLAG_HIDDEN);
+            call_progress(-1);
             ESP_LOGI(TAG, "Call button: a swipe, no call");
             show_call();
             return;
         }
         uint32_t t = lv_tick_elaps(s_call_press.t0);
-        lv_arc_set_value(s_call_ring, (int)(t > CALL_HOLD_MS ? 1000 : t * 1000 / CALL_HOLD_MS));
+        call_progress((int)(t > CALL_HOLD_MS ? 1000 : t * 1000 / CALL_HOLD_MS));
         if (t >= CALL_HOLD_MS) {
             s_call_press.fired = true;
-            lv_obj_add_flag(s_call_ring, LV_OBJ_FLAG_HIDDEN);
+            call_progress(-1);
             if (muse_call_active()) {
                 muse_call_end_touch("Call button", s_call_press.at.x, s_call_press.at.y, t);
             } else {
@@ -868,7 +905,7 @@ static void on_call(lv_event_t *e)
             muse_state_set_caption(call_ready() ? "Hold to call" : "Open Muse app");
         }
         s_call_press.down = false;
-        lv_obj_add_flag(s_call_ring, LV_OBJ_FLAG_HIDDEN);
+        call_progress(-1);
         show_call();
         break;
     default:
@@ -916,6 +953,54 @@ static int rim_clear_w(int w, int y1, int y2)
     return w > 0 ? w : 0;
 }
 
+static const lv_event_code_t HOLD_EVENTS[] = { LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED,
+                                               LV_EVENT_PRESS_LOST, LV_EVENT_SHORT_CLICKED };
+
+/* The charm home's text and rim controls (muse_charm.h). */
+static void build_charm(const muse_home_geom_t *g)
+{
+    const muse_type_t *type = muse_type(g->short_side);
+    lv_obj_set_style_text_color(s_time, lv_color_hex(CHARM_TEXT), 0);
+    lv_obj_set_style_text_font(s_line, type->row, 0);
+    lv_obj_set_style_text_color(s_line, lv_color_hex(CHARM_DIM), 0);
+    lv_obj_set_width(s_line, 230);   /* between the controls */
+    lv_obj_set_height(s_line, lv_font_get_line_height(type->row));
+    lv_obj_align(s_line, LV_ALIGN_TOP_MID, 0, g->date_top - muse_type_ink_top(type->row, 'H'));
+    s_title = lv_label_create(s_root);
+    lv_obj_set_style_text_font(s_title, type->conn, 0);
+    lv_obj_set_style_text_color(s_title, lv_color_hex(CHARM_TEXT), 0);
+    lv_obj_set_style_text_align(s_title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(s_title, 196);
+    lv_label_set_long_mode(s_title, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_text(s_title, "");
+
+    int talk = muse_charm_key_deg(muse_board->talk_hint.x, muse_board->talk_hint.y);
+    int speaker = muse_charm_key_deg(muse_board->speaker_hint.x, muse_board->speaker_hint.y);
+    if (muse_board->audio_init || muse_board->mic_init) {
+        s_talk = muse_charm_rim(s_root, talk, 30, MUSE_ICON_MIC, muse_board->rim_talk_blue ? CHARM_BLUE : CHARM_YELLOW);
+        for (size_t i = 0; i < sizeof(HOLD_EVENTS) / sizeof(HOLD_EVENTS[0]); i++) {
+            lv_obj_add_event_cb(s_talk, on_hold, HOLD_EVENTS[i], NULL);   /* held, it talks as the character does */
+        }
+    }
+    if (muse_board->audio_init) {
+        s_spk = muse_charm_rim(s_root, speaker, 30, MUSE_ICON_VOLUME_UP, CHARM_BLUE);
+        lv_obj_add_event_cb(s_spk, on_speaker, LV_EVENT_SHORT_CLICKED, NULL);
+        lv_obj_add_event_cb(s_spk, on_speaker, LV_EVENT_LONG_PRESSED, NULL);
+        show_speaker();
+    }
+#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+    if (muse_call_supported()) {
+        s_call = muse_charm_rim(s_root, muse_charm_call_deg(talk, speaker), 20, MUSE_ICON_CALL, CHARM_GREEN);
+        static const lv_event_code_t CALL_EVENTS[] = { LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED,
+                                                       LV_EVENT_PRESS_LOST };
+        for (size_t i = 0; i < sizeof(CALL_EVENTS) / sizeof(CALL_EVENTS[0]); i++) {
+            lv_obj_add_event_cb(s_call, on_call, CALL_EVENTS[i], NULL);
+        }
+        show_call();
+    }
+#endif
+}
+
 void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
 {
     s_g = *g;
@@ -932,7 +1017,15 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(s_root, on_home_tap, LV_EVENT_SHORT_CLICKED, NULL);
 
-    build_top_row(s_root);
+    s_talk = s_title = s_top = NULL;
+    s_listening = false;
+    if (muse_charm_on()) {
+        s_top = lv_obj_create(s_root);   /* the top row as one, to hide while it has no news (charm_tick) */
+        lv_obj_remove_style_all(s_top);
+        lv_obj_set_size(s_top, lv_pct(100), lv_pct(100));
+        lv_obj_remove_flag(s_top, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    }
+    build_top_row(s_top ? s_top : s_root);
 
     /* The time and the date placed by their ink: the digits' top at time_top,
      * the capitals' at date_top, in the panel's type set. */
@@ -1011,13 +1104,13 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
     lv_obj_remove_flag(s_hold, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_hold, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_align(s_hold, LV_ALIGN_CENTER, 0, g->muse_y);
-    static const lv_event_code_t HOLD_EVENTS[] = { LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED,
-                                                   LV_EVENT_PRESS_LOST, LV_EVENT_SHORT_CLICKED };
     for (size_t i = 0; i < sizeof(HOLD_EVENTS) / sizeof(HOLD_EVENTS[0]); i++) {
         lv_obj_add_event_cb(s_hold, on_hold, HOLD_EVENTS[i], NULL);
     }
 
-    if (muse_board->audio_init) {
+    if (muse_charm_on()) {
+        build_charm(g);
+    } else if (muse_board->audio_init) {
         s_spk = button_disc(s_root, -g->button_x, g->button_y, g->button_d, COLOR_SPEAKER);
         s_spk_icon = muse_icon_create(s_spk, MUSE_ICON_VOLUME_UP, muse_icon_button_glyph(g->button_d), 0xffffff);
         lv_obj_add_event_cb(s_spk, on_speaker, LV_EVENT_SHORT_CLICKED, NULL);
@@ -1025,7 +1118,7 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
         show_speaker();
     }
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
-    if (muse_call_supported()) {
+    if (!muse_charm_on() && muse_call_supported()) {
         s_call = button_disc(s_root, g->button_x, g->button_y, g->button_d, COLOR_CALL);
         s_call_icon = muse_icon_create(s_call, MUSE_ICON_CALL, muse_icon_button_glyph(g->button_d), 0xffffff);
         int rw = (g->call_ring_d - g->button_d - 4) / 2;
@@ -1076,6 +1169,7 @@ void muse_home_set_locked(bool locked)
     /* No Speaker or Call buttons (nothing on it starts a turn or a call), no
      * hold region; the lock glyph instead of the page dots (muse_ui.c). */
     lv_obj_t *const objs[] = {
+        s_talk,
         s_spk,
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
         s_call,
@@ -1181,6 +1275,24 @@ bool muse_home_clock_shown(void)
     return s_root && s_time && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN) && lv_label_get_text(s_time)[0] != 0;
 }
 
+void muse_home_set_listening(bool on)
+{
+    if (!s_title || on == s_listening) {
+        return;
+    }
+    s_listening = on;
+    lv_obj_set_flag(s_time, LV_OBJ_FLAG_HIDDEN, on || lv_label_get_text(s_title)[0]);
+    lv_obj_set_flag(s_line, LV_OBJ_FLAG_HIDDEN, on);
+    lv_obj_set_flag(s_title, LV_OBJ_FLAG_HIDDEN, on);
+    /* Clear, not hidden: the finger holding Talk may be on it, and hiding it would let go. */
+    lv_opa_t opa = on ? LV_OPA_TRANSP : LV_OPA_COVER;
+    if (s_talk) lv_obj_set_style_opa(s_talk, opa, 0);
+    if (s_spk) lv_obj_set_style_opa(s_spk, opa, 0);
+#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+    if (s_call) lv_obj_set_flag(s_call, LV_OBJ_FLAG_HIDDEN, on || s_locked);
+#endif
+}
+
 int muse_home_line_y(void)
 {
     return s_line_y;
@@ -1227,6 +1339,37 @@ static void fit_label(lv_obj_t *l, const char *text, int caps_top)
     set_label(l, text);
 }
 
+/* The charm home's words: the clock and date, or a title in the clock's place with a line under it. */
+static void charm_text(const char *title, const char *line)
+{
+    if (strcmp(lv_label_get_text(s_title), title) != 0) {
+        const lv_font_t *font = muse_type(s_g.short_side)->conn;
+        lv_point_t sz;
+        lv_text_get_size(&sz, title, font, 0, 0, 196, LV_TEXT_FLAG_NONE);
+        int row = lv_font_get_line_height(font), room = (line[0] ? 2 : 3) * row;
+        int tall = sz.y < room ? sz.y : room;
+        lv_label_set_text(s_title, title);
+        lv_obj_set_height(s_title, tall);
+        /* Centered on the clock and date's rows; over a line, down onto it. */
+        lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, line[0] ? s_g.date_top - 8 - tall : 104 - tall / 2);
+    }
+    bool hide = title[0] || s_listening;
+    if (hide != lv_obj_has_flag(s_time, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_set_flag(s_time, LV_OBJ_FLAG_HIDDEN, hide);
+    }
+    set_label(s_line, line);
+}
+
+/* The top row only with news: a low or charging battery, or a link that isn't up. */
+static void charm_top(bool token)
+{
+    muse_power_t p = muse_state_power();
+    bool low = p.battery_pct >= 0 && p.battery_pct <= LOW_BATTERY_WARN;
+    bool news = low || p.usb || s_bt_state == TOP_FLASH || s_wifi_state == TOP_FLASH || !token;
+    if (news == lv_obj_has_flag(s_top, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_set_flag(s_top, LV_OBJ_FLAG_HIDDEN, !news);
+    }
+}
 
 void muse_home_tick(const muse_home_state_t *st)
 {
@@ -1310,10 +1453,33 @@ void muse_home_tick(const muse_home_state_t *st)
         }
         line = date;
     }
-    fit_label(s_line, line, s_line_caps_top);
+    if (muse_charm_on()) {
+        static int was_on = -1;
+        static uint32_t off_at;
+        int on = muse_settings_speaker_on();
+        if (was_on == 1 && !on) off_at = now | 1;
+        if (on) off_at = 0;
+        was_on = on;
+        const char *id = "";
+        if (!st->token && st->name) {
+            id = !strncmp(st->name, "MuseGadget-", 11) ? st->name + 11 : st->name;
+        }
+        charm_top(st->token);
+        if (line == s_caption) {
+            charm_text(s_caption, "");
+        } else if (off_at && lv_tick_diff(now, off_at) < SOUND_OFF_MS) {
+            charm_text("Sound off", "Replies show as text");
+        } else if (!st->token) {
+            charm_text(no_sdk_token ? "SDK token needed" : "Open Muse app", id);
+        } else {
+            charm_text(line == date ? "" : line, line == date ? date : "");
+        }
+    } else {
+        fit_label(s_line, line, s_line_caps_top);
+    }
     /* A style set invalidates the label even with the same value: only on a
      * change, or the date line redraws on every tick (a release candidate's bug). */
-    if (color != s_line_color) {
+    if (!muse_charm_on() && color != s_line_color) {
         s_line_color = color;
         lv_obj_set_style_text_color(s_line, lv_color_hex(color), 0);
     }
@@ -1323,8 +1489,11 @@ void muse_home_tick(const muse_home_state_t *st)
         name = st->name;
         if (!strncmp(name, "MuseGadget-", 11)) name += 11;
     }
+    if (muse_charm_on()) {
+        name = "";   /* the title and its line say both */
+    }
     set_label(s_name, name);
-    set_label(s_state, st->token ? "" : no_sdk_token ? "SDK token needed" : "Open Muse app");   /* keyed on the stored token, not the clock */
+    set_label(s_state, st->token || muse_charm_on() ? "" : no_sdk_token ? "SDK token needed" : "Open Muse app");   /* keyed on the stored token, not the clock */
 
     if (s_spk) {
         static int shown = -1;

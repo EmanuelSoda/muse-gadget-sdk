@@ -1,0 +1,751 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "muse_charm.h"
+
+#if MUSE_HOME_UI && (MUSE_TYPE_ALL || CONFIG_MUSE_UI_CHARM)
+
+#include <math.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_heap_caps.h"
+#include "muse_type.h"
+#include "src/core/lv_obj_event_private.h"   /* lv_hit_test_info_t */
+#include "src/misc/cache/instance/lv_image_cache.h"
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+#define PANEL 466
+#define MID   (PANEL / 2)
+
+/* The controls' band. */
+#define RIM_R     199   /* its middle */
+#define RIM_THICK 58
+#define RIM_OUT   (RIM_R + RIM_THICK / 2)
+#define RIM_IN    (RIM_R - RIM_THICK / 2)
+#define RIM_CAP   9     /* degrees a rounded end adds */
+#define RIM_ICON  32
+
+#if MUSE_TYPE_ALL
+static bool s_on;
+bool muse_charm_on(void) { return s_on; }
+void muse_charm_set(bool on) { s_on = on; }
+#endif
+
+static int norm(int deg)
+{
+    return ((deg % 360) + 360) % 360;
+}
+
+/* The smaller angle between two directions. */
+static int apart(int a, int b)
+{
+    int d = norm(a - b);
+    return d > 180 ? 360 - d : d;
+}
+
+static int px(float r, float deg)
+{
+    return (int)lroundf(r * cosf(deg * (float)M_PI / 180));
+}
+
+static int py(float r, float deg)
+{
+    return (int)lroundf(r * sinf(deg * (float)M_PI / 180));
+}
+
+int muse_charm_key_deg(int x, int y)
+{
+    int deg = norm((int)lroundf(atan2f((float)y, (float)x) * 180 / (float)M_PI));
+    /* The clock has the top: a turned screen can put a key there. */
+    if (deg > 218 && deg < 322) {
+        deg = deg < 270 ? 218 : 322;
+    }
+    return deg;
+}
+
+int muse_charm_call_deg(int talk, int speaker)
+{
+    static const int TRY[] = { 22, 322, 218, 158 };
+    for (size_t i = 0; i < sizeof(TRY) / sizeof(TRY[0]); i++) {
+        if (apart(TRY[i], talk) >= 52 && apart(TRY[i], speaker) >= 52) {
+            return TRY[i];
+        }
+    }
+    return TRY[0];
+}
+
+/* The box, from the panel's top left, around the band r0-r1 over a0-a1 degrees. */
+static lv_area_t arc_box(int a0, int a1, int r0, int r1, int pad)
+{
+    lv_area_t b = { PANEL, PANEL, 0, 0 };
+    for (int a = a0;; a += 3) {
+        if (a > a1) a = a1;
+        for (int k = 0; k < 2; k++) {
+            int r = k ? r1 : r0, x = MID + px((float)r, (float)a), y = MID + py((float)r, (float)a);
+            if (x < b.x1) b.x1 = x;
+            if (x > b.x2) b.x2 = x;
+            if (y < b.y1) b.y1 = y;
+            if (y > b.y2) b.y2 = y;
+        }
+        if (a == a1) break;
+    }
+    b.x1 -= pad;
+    b.y1 -= pad;
+    b.x2 += pad;
+    b.y2 += pad;
+    return b;
+}
+
+static void draw_band(lv_layer_t *layer, int cx, int cy, int a0, int a1, int out, int thick, uint32_t color, lv_opa_t opa)
+{
+    lv_draw_arc_dsc_t d;
+    lv_draw_arc_dsc_init(&d);
+    d.center.x = cx;
+    d.center.y = cy;
+    d.radius = (uint16_t)out;
+    d.width = thick;
+    d.start_angle = a0;
+    d.end_angle = a1;
+    d.color = lv_color_hex(color);
+    d.opa = opa;
+    d.rounded = 1;
+    lv_draw_arc(layer, &d);
+}
+
+/* ---- the rim controls ---------------------------------------------------- */
+
+typedef struct {
+    lv_obj_t *obj, *icon;
+    int a0, a1;        /* the arc, without its rounded ends */
+    int cx, cy;        /* the panel's center from the object's top left */
+    uint32_t color;
+    int fill;          /* 0-1000 */
+} rim_t;
+
+static rim_t s_rims[3];
+static size_t s_rim_n;
+
+static bool rim_hit(const rim_t *r, int x, int y)
+{
+    lv_area_t c;
+    lv_obj_get_coords(r->obj, &c);
+    float dx = (float)(x - c.x1 - r->cx), dy = (float)(y - c.y1 - r->cy);
+    float d = sqrtf(dx * dx + dy * dy);
+    if (d < RIM_IN - 8) {
+        return false;   /* out to the bezel: a finger lands past the edge */
+    }
+    int mid = (r->a0 + r->a1) / 2, half = (r->a1 - r->a0) / 2 + RIM_CAP;
+    return apart((int)lroundf(atan2f(dy, dx) * 180 / (float)M_PI), mid) <= half;
+}
+
+static void on_rim(lv_event_t *e)
+{
+    rim_t *r = lv_event_get_user_data(e);
+    if (lv_event_get_code(e) == LV_EVENT_HIT_TEST) {
+        lv_hit_test_info_t *info = lv_event_get_hit_test_info(e);
+        info->res = rim_hit(r, info->point->x, info->point->y);
+        return;
+    }
+    if (lv_obj_get_style_opa(r->obj, 0) == LV_OPA_TRANSP) {
+        return;   /* clear while the listening meter shows */
+    }
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t c;
+    lv_obj_get_coords(r->obj, &c);
+    int cx = c.x1 + r->cx, cy = c.y1 + r->cy;
+    draw_band(layer, cx, cy, r->a0, r->a1, RIM_OUT, RIM_THICK, r->color, LV_OPA_COVER);
+    if (r->fill > 0) {
+        draw_band(layer, cx, cy, r->a0, r->a0 + 1 + (r->a1 - r->a0 - 1) * r->fill / 1000, RIM_OUT, RIM_THICK, 0xffffff,
+                  LV_OPA_50);
+    }
+}
+
+lv_obj_t *muse_charm_rim(lv_obj_t *parent, int mid_deg, int span_deg, muse_icon_t icon, uint32_t color)
+{
+    if (s_rim_n >= sizeof(s_rims) / sizeof(s_rims[0])) {
+        s_rim_n = 0;   /* the home built again: its old controls went with it */
+    }
+    rim_t *r = &s_rims[s_rim_n++];
+    r->a0 = mid_deg - span_deg / 2;
+    r->a1 = mid_deg + span_deg / 2;
+    r->color = color;
+    r->fill = 0;
+    lv_area_t box = arc_box(r->a0, r->a1, RIM_R, RIM_R, RIM_THICK / 2 + 2);
+    lv_area_t outer = arc_box(r->a0, r->a1, RIM_IN, RIM_OUT, 2);
+    if (outer.x1 < box.x1) box.x1 = outer.x1;
+    if (outer.y1 < box.y1) box.y1 = outer.y1;
+    if (outer.x2 > box.x2) box.x2 = outer.x2;
+    if (outer.y2 > box.y2) box.y2 = outer.y2;
+    r->cx = MID - box.x1;
+    r->cy = MID - box.y1;
+    r->obj = lv_obj_create(parent);
+    lv_obj_remove_style_all(r->obj);
+    lv_obj_set_size(r->obj, lv_area_get_width(&box), lv_area_get_height(&box));
+    lv_obj_set_pos(r->obj, box.x1, box.y1);
+    lv_obj_remove_flag(r->obj, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(r->obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_ADV_HITTEST | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(r->obj, on_rim, LV_EVENT_HIT_TEST, r);
+    lv_obj_add_event_cb(r->obj, on_rim, LV_EVENT_DRAW_MAIN, r);
+    r->icon = muse_icon_create(r->obj, icon, RIM_ICON, CHARM_INK);
+    lv_obj_set_align(r->icon, LV_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(r->icon, r->cx + px(RIM_R, (float)mid_deg) - RIM_ICON / 2,
+                   r->cy + py(RIM_R, (float)mid_deg) - RIM_ICON / 2);
+    return r->obj;
+}
+
+static rim_t *rim_of(const lv_obj_t *obj)
+{
+    for (size_t i = 0; obj && i < sizeof(s_rims) / sizeof(s_rims[0]); i++) {
+        if (s_rims[i].obj == obj) return &s_rims[i];
+    }
+    return NULL;
+}
+
+void muse_charm_rim_set(lv_obj_t *rim, muse_icon_t icon, uint32_t color)
+{
+    rim_t *r = rim_of(rim);
+    if (!r) {
+        return;
+    }
+    if (lv_image_get_src(r->icon) != muse_icon(icon, RIM_ICON)) {
+        muse_icon_set(r->icon, icon, RIM_ICON, CHARM_INK);
+    }
+    if (color != r->color) {   /* called every tick: redraw only on a change */
+        r->color = color;
+        lv_obj_invalidate(r->obj);
+    }
+}
+
+void muse_charm_rim_fill(lv_obj_t *rim, int permille)
+{
+    rim_t *r = rim_of(rim);
+    if (r && permille != r->fill) {
+        r->fill = permille;
+        lv_obj_invalidate(r->obj);
+    }
+}
+
+bool muse_charm_rim_at(const lv_obj_t *rim, int x, int y)
+{
+    const rim_t *r = rim_of(rim);
+    return r && !lv_obj_has_flag(r->obj, LV_OBJ_FLAG_HIDDEN) && rim_hit(r, x, y);
+}
+
+/* ---- the turn ------------------------------------------------------------ */
+
+#define METER_A0  202   /* the listening meter: over Talk and Speaker, across the top */
+#define METER_A1  338
+#define BAR_A0    226   /* its bars start past the mic */
+#define BAR_STEP  5
+#define BARS      21
+#define BAR_MS    80    /* a new bar this often: the voice runs along the rim */
+#define SPIN_R    222
+#define SPIN_W    14
+#define SPIN_SPAN 70
+#define SPIN_MS   1800  /* one turn */
+
+static lv_obj_t *s_turn, *s_mic, *s_title, *s_sub, *s_pill, *s_pill_lbl;
+static muse_mode_t s_mode = MUSE_MODE_IDLE;
+static uint8_t s_bars[BARS];
+static uint32_t s_bar_at, s_spin_t0;
+static int s_spin;
+
+static void on_turn_draw(lv_event_t *e)
+{
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t c;
+    lv_obj_get_coords(s_turn, &c);
+    int cx = c.x1 + MID, cy = c.y1 + MID;
+    if (s_mode == MUSE_MODE_THINKING) {
+        draw_band(layer, cx, cy, s_spin, s_spin + SPIN_SPAN, SPIN_R + SPIN_W / 2, SPIN_W, CHARM_YELLOW, LV_OPA_COVER);
+        return;
+    }
+    if (s_mode != MUSE_MODE_LISTENING) {
+        return;
+    }
+    draw_band(layer, cx, cy, METER_A0, METER_A1, RIM_OUT, RIM_THICK, CHARM_YELLOW, LV_OPA_COVER);
+    lv_draw_line_dsc_t d;
+    lv_draw_line_dsc_init(&d);
+    d.color = lv_color_hex(CHARM_INK);
+    d.width = 6;
+    d.round_start = d.round_end = 1;
+    for (int i = 0; i < BARS; i++) {
+        float a = (float)(BAR_A0 + i * BAR_STEP), half = 3 + s_bars[i] * 17 / 255.0f;
+        d.p1.x = cx + px(RIM_R - half, a);
+        d.p1.y = cy + py(RIM_R - half, a);
+        d.p2.x = cx + px(RIM_R + half, a);
+        d.p2.y = cy + py(RIM_R + half, a);
+        lv_draw_line(layer, &d);
+    }
+}
+
+static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int top)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_label_set_text(l, "");
+    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, top - muse_type_ink_top(font, 'H'));
+    lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+    return l;
+}
+
+void muse_charm_turn_build(lv_obj_t *face)
+{
+    const muse_type_t *type = muse_type(PANEL);
+    s_mode = MUSE_MODE_IDLE;
+    s_turn = lv_obj_create(face);
+    lv_obj_remove_style_all(s_turn);
+    lv_obj_set_size(s_turn, PANEL, PANEL);
+    lv_obj_remove_flag(s_turn, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_turn, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_turn, on_turn_draw, LV_EVENT_DRAW_MAIN, NULL);
+    s_mic = muse_icon_create(s_turn, MUSE_ICON_MIC, RIM_ICON, CHARM_INK);
+    lv_obj_set_align(s_mic, LV_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(s_mic, MID + px(RIM_R, 211) - RIM_ICON / 2, MID + py(RIM_R, 211) - RIM_ICON / 2);
+    s_title = text(s_turn, type->conn, CHARM_TEXT, 104);
+    s_sub = text(s_turn, type->row, CHARM_DIM, 140);
+    s_pill = lv_obj_create(s_turn);
+    lv_obj_remove_style_all(s_pill);
+    lv_obj_set_size(s_pill, LV_SIZE_CONTENT, 34);
+    lv_obj_set_style_radius(s_pill, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(s_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_hor(s_pill, 16, 0);
+    lv_obj_set_style_max_width(s_pill, 230, 0);   /* the panel's chord up there */
+    lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(s_pill, LV_ALIGN_TOP_MID, 0, 44);
+    s_pill_lbl = lv_label_create(s_pill);
+    lv_obj_set_style_text_font(s_pill_lbl, type->value, 0);
+    lv_obj_set_style_max_width(s_pill_lbl, 198, 0);
+    lv_obj_set_height(s_pill_lbl, lv_font_get_line_height(type->value));
+    lv_label_set_long_mode(s_pill_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(s_pill_lbl, LV_ALIGN_CENTER, 0, 0);
+}
+
+static void set_text(lv_obj_t *l, const char *t)
+{
+    if (strcmp(lv_label_get_text(l), t) != 0) {
+        lv_label_set_text(l, t);
+    }
+}
+
+static void invalidate_band(int a0, int a1, int r0, int r1, int pad)
+{
+    lv_area_t c, b = arc_box(a0, a1, r0, r1, pad);
+    lv_obj_get_coords(s_turn, &c);
+    lv_area_move(&b, c.x1, c.y1);
+    lv_obj_invalidate_area(s_turn, &b);
+}
+
+void muse_charm_turn_tick(muse_mode_t mode, float level, bool page_text, const char *name)
+{
+    if (!s_turn) {
+        return;
+    }
+    bool listening = mode == MUSE_MODE_LISTENING, thinking = mode == MUSE_MODE_THINKING;
+    bool speaking = mode == MUSE_MODE_SPEAKING;
+    if (!listening && !thinking && !speaking) {
+        mode = MUSE_MODE_IDLE;
+    }
+    uint32_t now = lv_tick_get();
+    if (mode != s_mode) {
+        s_mode = mode;
+        s_bar_at = s_spin_t0 = now;
+        s_spin = 215;
+        memset(s_bars, 0, sizeof(s_bars));
+        lv_obj_set_flag(s_turn, LV_OBJ_FLAG_HIDDEN, mode == MUSE_MODE_IDLE);
+        lv_obj_set_flag(s_mic, LV_OBJ_FLAG_HIDDEN, !listening);
+        lv_obj_set_flag(s_sub, LV_OBJ_FLAG_HIDDEN, !listening);
+        lv_obj_set_flag(s_pill, LV_OBJ_FLAG_HIDDEN, !thinking && !speaking);
+        lv_obj_set_style_bg_color(s_pill, lv_color_hex(thinking ? 0x3a2c08 : 0x0f2c4a), 0);
+        lv_obj_set_style_text_color(s_pill_lbl, lv_color_hex(thinking ? CHARM_YELLOW : 0xa9d4ff), 0);
+#if !CONFIG_MUSE_VOICE_NOTE_TOGGLE && !CONFIG_MUSE_WAKEWORD_ENABLE
+        set_text(s_sub, listening ? "Release to send" : "");   /* only where talking is always a hold */
+#endif
+        lv_obj_invalidate(s_turn);
+    }
+    if (mode == MUSE_MODE_IDLE) {
+        return;
+    }
+    bool title = listening || (thinking && !page_text);
+    if (title == lv_obj_has_flag(s_title, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_set_flag(s_title, LV_OBJ_FLAG_HIDDEN, !title);
+    }
+    set_text(s_title, listening ? "Listening" : "One moment");
+    if (!listening) {
+        set_text(s_pill_lbl, thinking ? "Thinking" : name && name[0] ? name : "Muse");
+    }
+    if (listening && now - s_bar_at >= BAR_MS) {
+        s_bar_at = now;
+        memmove(s_bars, s_bars + 1, BARS - 1);
+        level = level < 0 ? 0 : level > 1 ? 1 : level;
+        /* Neighbors differ a little, so a steady voice doesn't draw a solid block. */
+        static const uint8_t SHAPE[] = { 100, 62, 86, 48, 94, 70, 56 };
+        static size_t k;
+        k = (k + 1) % sizeof(SHAPE);
+        s_bars[BARS - 1] = (uint8_t)(level * 255 * SHAPE[k] / 100);
+        invalidate_band(BAR_A0, BAR_A0 + (BARS - 1) * BAR_STEP, RIM_R - 20, RIM_R + 20, 5);
+    }
+    if (thinking) {
+        int at = norm(215 + (int)((uint64_t)(now - s_spin_t0) % SPIN_MS * 360 / SPIN_MS));
+        int step = norm(at - s_spin);
+        if (step) {
+            /* What it leaves and what it reaches, not the whole arc. */
+            invalidate_band(s_spin, s_spin + step, SPIN_R, SPIN_R, SPIN_W);
+            invalidate_band(s_spin + SPIN_SPAN, s_spin + SPIN_SPAN + step, SPIN_R, SPIN_R, SPIN_W);
+            s_spin = at;
+        }
+    }
+}
+
+bool muse_charm_listening(void)
+{
+    return s_turn && s_mode == MUSE_MODE_LISTENING;
+}
+
+/* ---- the account's picture ----------------------------------------------- */
+
+#define CUT_NEAR   20   /* off the background by up to this (of 255 a channel, summed / 3) is background */
+#define SIDE_STEP  7    /* a soft gradient's most change from one row to the next: an RGB565 step in every channel */
+#define SCALE_MAX  1.25f
+
+static inline void rgb(uint16_t v, int *r, int *g, int *b)
+{
+    *r = (v >> 11) * 255 / 31;
+    *g = ((v >> 5) & 63) * 255 / 63;
+    *b = (v & 31) * 255 / 31;
+}
+
+/* Whether both top corners are plain: there may be a background to cut. */
+static bool plain_corners(const uint16_t *src, int w)
+{
+    enum { N = 12 };
+    for (int k = 0; k < 2; k++) {
+        int lo[3] = { 255, 255, 255 }, hi[3] = { 0 };
+        for (int y = 0; y < N; y++) {
+            for (int x = 0; x < N; x++) {
+                int c[3];
+                rgb(src[y * w + (k ? w - 1 - x : x)], &c[0], &c[1], &c[2]);
+                for (int i = 0; i < 3; i++) {
+                    if (c[i] < lo[i]) lo[i] = c[i];
+                    if (c[i] > hi[i]) hi[i] = c[i];
+                }
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            if (hi[i] - lo[i] > 40) return false;
+        }
+    }
+    return true;
+}
+
+/* Marks (1) the pixels near the background, 0 the rest. The background is each
+ * row's own, from its left end's color to its right end's, so a soft gradient
+ * goes too. An end that jumps from the row above is the character running off
+ * the side, and so is one that has come further than a gradient would by then:
+ * the last color before it stays. */
+static void mark_background(const uint16_t *src, uint8_t *mask, int w, int h)
+{
+    enum { END = 4 };
+    int side[2][3] = { { 0 } }, first[2][3] = { { 0 } };
+    bool held[2] = { false, false };
+    for (int y = 0; y < h; y++) {
+        const uint16_t *row = src + y * w;
+        for (int k = 0; k < 2; k++) {
+            int c[3] = { 0 };
+            for (int x = 0; x < END; x++) {
+                int p[3];
+                rgb(row[k ? w - 1 - x : x], &p[0], &p[1], &p[2]);
+                for (int i = 0; i < 3; i++) c[i] += p[i];
+            }
+            int off = 0, come = 0;
+            for (int i = 0; i < 3; i++) {
+                c[i] /= END;
+                off += abs(c[i] - side[k][i]);
+                come += abs(c[i] - first[k][i]);
+            }
+            if (!y) {
+                memcpy(first[k], c, sizeof(c));
+            } else if (off > 3 * SIDE_STEP || come > 3 * SIDE_STEP + 2 * y) {
+                held[k] = true;
+            }
+            if (!held[k]) {
+                memcpy(side[k], c, sizeof(c));
+            }
+        }
+        for (int x = 0; x < w; x++) {
+            int p[3], off = 0;
+            rgb(row[x], &p[0], &p[1], &p[2]);
+            for (int i = 0; i < 3; i++) {
+                off += abs(p[i] - side[0][i] - (side[1][i] - side[0][i]) * x / (w - 1));
+            }
+            mask[y * w + x] = off <= 3 * CUT_NEAR;
+        }
+    }
+}
+
+/* Marks (2) the near-background pixels (1) joined to the picture's edge, so a
+ * pale belly inside the character stays. Sweeps instead of a queue: no stack,
+ * no memory past the mask. */
+static void spread_from_edge(uint8_t *m, int w, int h)
+{
+    for (int x = 0; x < w; x++) {
+        if (m[x]) m[x] = 2;   /* the top; the sides below. Not the bottom: the character runs off it */
+    }
+    for (int y = 0; y < h; y++) {
+        if (m[y * w]) m[y * w] = 2;
+        if (m[y * w + w - 1]) m[y * w + w - 1] = 2;
+    }
+    for (int pass = 0; pass < 24; pass++) {
+        bool changed = false;
+        for (int i = 0; i < w * h; i++) {
+            if (m[i] == 1 && ((i % w && m[i - 1] == 2) || (i >= w && m[i - w] == 2))) {
+                m[i] = 2;
+                changed = true;
+            }
+        }
+        for (int i = w * h - 1; i >= 0; i--) {
+            if (m[i] == 1 && (((i + 1) % w && m[i + 1] == 2) || (i < w * (h - 1) && m[i + w] == 2))) {
+                m[i] = 2;
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+}
+
+/* The mean of the source pixels under a step x step square at (sx, sy), black past the picture. */
+static uint16_t sample(const uint16_t *src, int w, int h, float sx, float sy, float step)
+{
+    int ax = (int)floorf(sx), bx = (int)ceilf(sx + step) - 1, ay = (int)floorf(sy), by = (int)ceilf(sy + step) - 1;
+    int r = 0, g = 0, b = 0, n = 0;
+    for (int j = ay; j <= by; j++) {
+        for (int i = ax; i <= bx; i++, n++) {
+            if (i < 0 || j < 0 || i >= w || j >= h) continue;
+            uint16_t v = src[j * w + i];
+            r += v >> 11;
+            g += (v >> 5) & 63;
+            b += v & 31;
+        }
+    }
+    return n ? (uint16_t)((r + n / 2) / n << 11 | (g + n / 2) / n << 5 | (b + n / 2) / n) : 0;
+}
+
+void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
+{
+    int x0 = 0, x1 = w - 1, y0 = 0;
+    bool cut = plain_corners(src, w);
+    if (cut) {
+        mark_background(src, mask, w, h);
+        spread_from_edge(mask, w, h);
+        int top = 0;
+        for (int x = 0; x < w; x++) top += mask[x] == 2;
+        /* The character's box: rows and columns with more than specks left. */
+        int most = w / 100 + 2;
+        x0 = w;
+        x1 = -1;
+        y0 = -1;
+        for (int y = 0; y < h; y++) {
+            int n = 0;
+            for (int x = 0; x < w; x++) n += mask[y * w + x] != 2;
+            if (n > most) {
+                y0 = y;
+                break;
+            }
+        }
+        for (int x = 0; x < w; x++) {
+            int n = 0;
+            for (int y = 0; y < h; y++) n += mask[y * w + x] != 2;
+            if (n > most) {
+                if (x0 == w) x0 = x;
+                x1 = x;
+            }
+        }
+        /* Else hardly any of the top went, or nothing much is left: not a character on a plain ground. */
+        cut = top >= w / 2 && y0 >= 0 && x1 - x0 >= w / 6;
+        if (cut) {
+            /* What's left runs from side to side for long: a scene under a plain sky. */
+            int across = 0;
+            for (int y = y0; y < h; y++) across += mask[y * w] != 2 && mask[y * w + w - 1] != 2;
+            cut = across <= (h - y0) / 2;
+        }
+    }
+    if (cut) {
+        for (int i = 0; i < w * h; i++) {
+            if (mask[i] == 2) src[i] = 0;
+        }
+    } else {
+        x0 = y0 = 0;
+        x1 = w - 1;
+    }
+    float scale = (float)CHARM_FACE_W / (x1 - x0 + 1);
+    if (scale > SCALE_MAX) scale = SCALE_MAX;
+    float step = 1 / scale, mid = (x0 + x1 + 1) / 2.0f, disc = w * w / 4.0f, edge = (float)w * w / 4;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint16_t *o = &dst[y * w + x];
+            *o = 0;
+            float dx = x + 0.5f - w / 2.0f, dy = y + 0.5f - h / 2.0f;
+            if (y < CHARM_FACE_TOP || dx * dx + dy * dy > edge) {
+                continue;   /* above it, or off the round panel */
+            }
+            float sx = mid + (x - w / 2.0f) * step, sy = y0 + (y - CHARM_FACE_TOP) * step;
+            if (!cut) {
+                float ex = sx + step / 2 - w / 2.0f, ey = sy + step / 2 - h / 2.0f;
+                if (ex * ex + ey * ey > disc) continue;
+            }
+            *o = sample(src, w, h, sx, sy, step);
+        }
+    }
+}
+
+/* ---- Settings > Character ------------------------------------------------ */
+
+#define THUMB      188   /* the picked one's picture, inside its ring */
+#define THUMB_CROP 270   /* of the placed picture: the character and a margin */
+#define PICK_BIG   204
+#define PICK_SMALL 128
+
+/* Kept while the built-in character shows, when the picture itself is gone. */
+static uint16_t *s_thumb;
+static lv_image_dsc_t s_thumb_dsc;
+static bool s_thumb_ok;   /* it holds a picture */
+static int s_thumb_n;
+static atomic_bool s_thumb_forget;
+
+int muse_charm_thumb_count(void) { return s_thumb_n; }
+
+void muse_charm_thumb_forget(void)
+{
+    atomic_store(&s_thumb_forget, true);
+}
+
+void muse_charm_thumb_sync(void)
+{
+    if (atomic_exchange(&s_thumb_forget, false) && s_thumb_ok) {
+        memset(s_thumb, 0, THUMB * THUMB * sizeof(uint16_t));   /* not freed: an image may still point at it */
+        lv_image_cache_drop(&s_thumb_dsc);
+        s_thumb_ok = false;
+        s_thumb_n++;
+    }
+}
+
+void muse_charm_thumb_set(const uint16_t *face)
+{
+    if (!s_thumb) {
+        s_thumb = heap_caps_malloc(THUMB * THUMB * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+        if (!s_thumb) {
+            return;   /* the page shows an icon */
+        }
+        s_thumb_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        s_thumb_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+        s_thumb_dsc.header.w = THUMB;
+        s_thumb_dsc.header.h = THUMB;
+        s_thumb_dsc.header.stride = THUMB * sizeof(uint16_t);
+        s_thumb_dsc.data_size = THUMB * THUMB * sizeof(uint16_t);
+        s_thumb_dsc.data = (const uint8_t *)s_thumb;
+    }
+    const float step = (float)THUMB_CROP / THUMB, mid = THUMB / 2.0f;
+    for (int y = 0; y < THUMB; y++) {
+        for (int x = 0; x < THUMB; x++) {
+            float dx = x + 0.5f - mid, dy = y + 0.5f - mid;
+            s_thumb[y * THUMB + x] = dx * dx + dy * dy > mid * mid ? 0
+                : sample(face, PANEL, PANEL, (PANEL - THUMB_CROP) / 2.0f + x * step, CHARM_FACE_TOP - 12 + y * step, step);
+        }
+    }
+    lv_image_cache_drop(&s_thumb_dsc);
+    s_thumb_ok = true;
+    s_thumb_n++;
+}
+
+/* The disc's ring, and in the built-in character's a pixel smile. */
+static void on_pick_draw(lv_event_t *e)
+{
+    lv_obj_t *obj = lv_event_get_current_target(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    bool builtin = lv_event_get_user_data(e) != NULL, picked = lv_obj_has_state(obj, LV_STATE_CHECKED);
+    lv_area_t c;
+    lv_obj_get_coords(obj, &c);
+    int d = lv_area_get_width(&c), cx = c.x1 + d / 2, cy = c.y1 + d / 2;
+    if (builtin) {
+        lv_draw_rect_dsc_t disc;
+        lv_draw_rect_dsc_init(&disc);
+        disc.bg_color = lv_color_hex(0x1e1e26);
+        disc.radius = LV_RADIUS_CIRCLE;
+        lv_draw_rect(layer, &disc, &c);
+        /* In cells from the middle: eyes, the mouth's corners, the mouth. */
+        static const int8_t CELLS[][4] = { { -3, -2, 1, 1 }, { 2, -2, 1, 1 }, { -4, 0, 1, 1 }, { 3, 0, 1, 1 }, { -3, 1, 6, 1 } };
+        lv_draw_rect_dsc_t ink;
+        lv_draw_rect_dsc_init(&ink);
+        ink.bg_color = lv_color_hex(picked ? CHARM_TEXT : CHARM_DIM);
+        int u = d / 13;
+        for (size_t i = 0; i < sizeof(CELLS) / sizeof(CELLS[0]); i++) {
+            int x = cx + CELLS[i][0] * u, y = cy + CELLS[i][1] * u;
+            lv_area_t a = { x, y, x + CELLS[i][2] * u - 1, y + CELLS[i][3] * u - 1 };
+            lv_draw_rect(layer, &ink, &a);
+        }
+    }
+    lv_draw_arc_dsc_t ring;
+    lv_draw_arc_dsc_init(&ring);
+    ring.center.x = cx;
+    ring.center.y = cy;
+    ring.radius = (uint16_t)(d / 2);
+    ring.width = picked ? 6 : 2;
+    ring.start_angle = 0;
+    ring.end_angle = 360;
+    ring.color = lv_color_hex(picked ? CHARM_YELLOW : CHARM_OFF);
+    lv_draw_arc(layer, &ring);
+}
+
+lv_obj_t *muse_charm_pick(lv_obj_t *parent, bool builtin)
+{
+    lv_obj_t *obj = lv_obj_create(parent);
+    lv_obj_remove_style_all(obj);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(obj, on_pick_draw, LV_EVENT_DRAW_POST, builtin ? obj : NULL);
+    if (!builtin) {
+        lv_obj_t *img = lv_image_create(obj);
+        lv_obj_center(img);
+        lv_obj_t *icon = muse_icon_create(obj, MUSE_ICON_HOME, 48, CHARM_DIM);
+        lv_obj_center(icon);
+    }
+    return obj;
+}
+
+void muse_charm_pick_set(lv_obj_t *pick, bool picked, int cx, int cy)
+{
+    int d = picked ? PICK_BIG : PICK_SMALL;
+    lv_obj_set_state(pick, LV_STATE_CHECKED, picked);
+    lv_obj_set_size(pick, d, d);
+    lv_obj_align(pick, LV_ALIGN_CENTER, cx - MID, cy - MID);
+    if (lv_obj_get_child_count(pick)) {
+        lv_obj_t *img = lv_obj_get_child(pick, 0);
+        if (s_thumb_ok) {
+            lv_image_set_src(img, &s_thumb_dsc);
+            lv_image_set_scale(img, picked ? LV_SCALE_NONE : LV_SCALE_NONE * (PICK_SMALL - 8) / THUMB);
+        }
+        lv_obj_set_flag(img, LV_OBJ_FLAG_HIDDEN, !s_thumb_ok);
+        lv_obj_set_flag(lv_obj_get_child(pick, 1), LV_OBJ_FLAG_HIDDEN, s_thumb_ok);
+    }
+    lv_obj_invalidate(pick);
+}
+
+#endif

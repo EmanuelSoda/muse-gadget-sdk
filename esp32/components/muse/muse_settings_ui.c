@@ -43,6 +43,7 @@
 #include "muse_battery.h"
 #include "muse_ble.h"
 #include "muse_board.h"
+#include "muse_charm.h"
 #include "muse_touch.h"
 #include "muse_chat.h"
 /* Settings > Chat: side chats are the voice session's (Link's chat, muse_chat_link.c, has none), and a BLE-only
@@ -2674,8 +2675,60 @@ static void on_face_size(lv_event_t *e)
     tick_face();
 }
 
+/* The charm home's own page: both characters side by side, the picked one larger. */
+static lv_obj_t *s_face_builtin_lbl;
+static int s_face_laid;   /* the pick and picture the page is laid out for, -1 before the first */
+
+static void build_character_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_facep = page(tile, "Character", true, &list);
+    s_face_laid = -1;
+    lv_obj_add_flag(list, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < 2; i++) {
+        s_face_rows[i] = muse_charm_pick(s_facep, i == 0);
+        lv_obj_add_flag(s_face_rows[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(s_face_rows[i], on_face_choice, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    s_face_builtin_lbl = label(s_facep, &lv_font_montserrat_20, CHARM_TEXT, "Built-in");
+    s_face_avatar_lbl = label(s_facep, &lv_font_montserrat_20, CHARM_TEXT, "");
+    lv_obj_set_width(s_face_avatar_lbl, 190);
+    lv_obj_set_height(s_face_avatar_lbl, lv_font_get_line_height(&lv_font_montserrat_20));
+    lv_label_set_long_mode(s_face_avatar_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(s_face_avatar_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *note = label(s_facep, &lv_font_montserrat_16, CHARM_DIM, "Follows the look you set in\nthe Muse app");
+    lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 372);
+}
+
+static void tick_character(void)
+{
+    bool avatar = muse_link_face_avatar_picked();
+    char name[48];
+    muse_link_face_label(name, sizeof(name));
+    set_text(s_face_avatar_lbl, name);
+    int now = muse_charm_thumb_count() * 2 + avatar;
+    if (now == s_face_laid) {
+        return;
+    }
+    s_face_laid = now;
+    const int cy = 210, big = avatar ? 158 : 308, small = avatar ? 346 : 120;
+    for (int i = 0; i < 2; i++) {
+        bool picked = (i == 1) == avatar;
+        int x = picked ? big : small;
+        muse_charm_pick_set(s_face_rows[i], picked, x, cy);
+        lv_obj_t *l = i ? s_face_avatar_lbl : s_face_builtin_lbl;
+        lv_obj_set_style_text_color(l, lv_color_hex(picked ? CHARM_TEXT : CHARM_DIM), 0);
+        lv_obj_align(l, LV_ALIGN_CENTER, x - muse_board->width / 2, cy + (picked ? 124 : 86) - muse_board->height / 2);
+    }
+}
+
 static void build_face_page(lv_obj_t *tile)
 {
+    if (muse_charm_on()) {
+        build_character_page(tile);
+        return;
+    }
     lv_obj_t *list;
     s_facep = page(tile, "Watch face", true, &list);
     s_face_rows[0] = row(list, NULL, "Pixel Muse", &s_face_checks[0], on_face_choice, (void *)(intptr_t)0);
@@ -2692,6 +2745,10 @@ static void build_face_page(lv_obj_t *tile)
 static void tick_face(void)
 {
     if (!s_facep) {
+        return;
+    }
+    if (muse_charm_on()) {
+        tick_character();
         return;
     }
     bool avatar = muse_link_face_avatar_picked();
@@ -3499,7 +3556,7 @@ static void forget_controls(lv_obj_t *p)
     } else if (p == s_facep) {
         memset(s_face_rows, 0, sizeof(s_face_rows));
         memset(s_face_checks, 0, sizeof(s_face_checks));
-        s_face_avatar_lbl = s_face_size = s_face_size_val = NULL;
+        s_face_avatar_lbl = s_face_size = s_face_size_val = s_face_builtin_lbl = NULL;
     } else if (p == s_ble) {
         s_link_reset_lbl = NULL;
     } else if (p == s_sleep) {
@@ -4180,7 +4237,7 @@ static void build_home(lv_obj_t *tile)
      * with the Display icon (the Watch face row); only where the gadget
      * has more than one face (shown by tick_home once the avatar face is).
      * No value: a face's name doesn't fit beside the label on a grown list. */
-    s_home_face = icon_row(list, MUSE_ICON_DISPLAY, "Watch face", NULL, on_nav, (void *)&FACE);
+    s_home_face = icon_row(list, MUSE_ICON_DISPLAY, muse_charm_on() ? "Character" : "Watch face", NULL, on_nav, (void *)&FACE);
     lv_obj_set_flag(s_home_face, LV_OBJ_FLAG_HIDDEN, !muse_link_face_available());
     icon_row(list, MUSE_ICON_DISPLAY, "Display", &s_home_sleep, on_nav, (void *)&SLEEP);
 #if CONFIG_MUSE_UI_THEME

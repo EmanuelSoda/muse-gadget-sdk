@@ -36,3 +36,8 @@ CONFIG_MUSE_STACKS_IN_PSRAM=y
 # a pack from the stored face, and Settings > Watch face's Pixel choice shows
 # it in place of Pixel Muse. Its worker's stack is PSRAM (above).
 CONFIG_MUSE_PIXEL_AVATAR=y
+
+# The charm home: the clock at the top, the account's character at the bottom
+# and thick controls along the rim (components/muse/muse_charm.h). Off for the
+# home the other boards have.
+CONFIG_MUSE_UI_CHARM=y

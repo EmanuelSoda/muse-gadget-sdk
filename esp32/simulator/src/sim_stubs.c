@@ -31,6 +31,7 @@
 
 #include "esp_heap_caps.h"
 #include "muse_board.h"
+#include "muse_charm.h"
 #include "muse_ui.h"
 
 #include "muse_audio.h"
@@ -261,7 +262,17 @@ static void face_show(void)
     uint16_t *px = NULL;
     if (s_face_on && s_face_avatar && s_face_px) {
         px = heap_caps_malloc(s_face_n * sizeof(uint16_t), MALLOC_CAP_SPIRAM);   /* muse_ui takes it */
-        if (px) memcpy(px, s_face_px, s_face_n * sizeof(uint16_t));
+        uint8_t *mask = px && muse_charm_on() ? malloc(s_face_n) : NULL;
+        uint16_t *src = mask ? malloc(s_face_n * sizeof(uint16_t)) : NULL;
+        if (src) {
+            /* The charm home: the picture placed by the firmware's own code. */
+            memcpy(src, s_face_px, s_face_n * sizeof(uint16_t));
+            muse_charm_place(src, mask, px, muse_board->width, muse_board->height);
+        } else if (px) {
+            memcpy(px, s_face_px, s_face_n * sizeof(uint16_t));
+        }
+        free(src);
+        free(mask);
     }
     muse_ui_face_bg_set(px);
     /* The calling screen's plain picture: the same pixels here. */
