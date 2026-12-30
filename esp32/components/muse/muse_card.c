@@ -198,21 +198,19 @@ static cJSON *param(cJSON *of, const char *name, const char *type, const char *w
 void muse_card_advertise(cJSON *commands)
 {
     cJSON *command = cJSON_AddObjectToObject(commands, "display.card");
+    /* Terse: link.register has 8 KB in all, apps included. The board's guide has examples. */
     cJSON_AddStringToObject(command, "description",
-        "Answer on the screen too. Call it before you reply whenever the answer can be seen at a glance: weather, a "
-        "price, a time, a score, a short agenda. Then say the answer in a sentence. Not for chat or long answers. "
-        "Weather: tag=place, value=temperature, icon, text=a few words, rows=the next days or hours with icons. "
-        "Needs text, value or rows.");
+        "Show an answer seen at a glance (weather, price, time, agenda): call it before you say it. Examples: "
+        "device.guide. Needs text, value or rows.");
     cJSON_AddObjectToObject(command, "required");
     cJSON *o = cJSON_AddObjectToObject(command, "optional");
-    param(o, "tag", "string", "Topic, 18 letters at most, e.g. MILAN or PRICE UPDATE.");
-    param(o, "text", "string", "The answer in a few words; 60 letters read best, 120 at most.");
-    param(o, "value", "string", "Shown large: a number and its unit, e.g. 18\u00b0 or 7.5 km.");
+    param(o, "tag", "string", "Topic, 18 letters at most.");
+    param(o, "text", "string", "A few words, 120 letters at most.");
+    param(o, "value", "string", "Shown large: 18\u00b0, 7.5 km.");
     param(o, "icon", "string", "sun, moon, partly, cloud, rain, storm, snow, fog or wind.");
-    param(o, "rows", "array", "Objects with label, value and maybe icon. With icons: up to 4 columns, both very short "
-                              "(Thu, 17\u00b0). Without: up to 3 lines (09:30, Dentist).");
+    param(o, "rows", "array", "Up to 4 of {label, value, icon}, very short; 3 without icons.");
     param(o, "color", "string", "The tag's, RRGGBB.");
-    param(o, "seconds", "integer", "How long it stays after the reply; 20 by default.");
+    param(o, "seconds", "integer", "Its stay after the reply, else 20.");
 }
 
 /* ---- the screen ----------------------------------------------------------- */

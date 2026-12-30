@@ -2637,6 +2637,10 @@ void muse_apps_advertise(cJSON *commands)
     add_param(look, "id", "string", "Its id here (a-z, 0-9, - and _); else its manifest's name.");
     add_param(look, "name", "string", "Its name in the launcher; else its manifest's title, or the id.");
     add_param(look, "sha256", "string", "The file's SHA-256 (build.py prints it): the gadget checks it.");
+#if CONFIG_MUSE_UI_CHARM   /* with its cards, the names wouldn't fit link.register's 8 KB: MUSE.md lists them */
+    add_param(look, "icon", "string", "Its launcher glyph (MUSE.md lists them), else its manifest's.");
+    add_param(look, "color", "string", "Its colour (MUSE.md), else its manifest's.");
+#else
     char names[400], description[480];
     muse_apps_glyph_names(names, sizeof(names));
     snprintf(description, sizeof(description), "Its launcher glyph, else its manifest's: one of %s.", names);
@@ -2644,12 +2648,13 @@ void muse_apps_advertise(cJSON *commands)
     muse_apps_color_names(names, sizeof(names));
     snprintf(description, sizeof(description), "Its colour, else its manifest's: one of %s.", names);
     add_param(look, "color", "string", description);
+#endif
     add_command(commands, "app.install",
-                "Install a WebAssembly app on this gadget from this VM, or update it (same id, new file). It stays in the launcher (Settings > Apps) until app.remove or the user "
-                "removes it there. Doesn't run it.",
+                "Install a WebAssembly app on this gadget from this VM, or update it (same id). It stays in Settings > Apps "
+                "until app.remove or the user removes it. Doesn't run it.",
                 install, look, 60000);
     add_command(commands, "app.list",
-                "The installed apps (the user can remove them on the gadget too), which one runs, and the room left.",
+                "The installed apps, which one runs, and the room left.",
                 NULL, NULL, 0);
     add_command(commands, "app.remove", "Remove an installed app.",
                 one_param("id", "string", "The installed app's id."), NULL, 10000);
@@ -2677,7 +2682,7 @@ void muse_apps_advertise(cJSON *commands)
     add_command(commands, "app.status",
                 "The running app (name, memory, frames) and how the last one ended (reason, trap message).", NULL,
                 NULL, 0);
-    add_command(commands, "app.logs", "The app's recent log lines: its sys_log output and the runtime's notes.",
+    add_command(commands, "app.logs", "The app's recent log lines and the runtime's notes.",
                 NULL, NULL, 0);
     add_command(commands, "app.api",
                 "A part of the machine-readable app API: part, parts and text. Join text in order. "

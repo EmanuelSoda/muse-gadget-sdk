@@ -131,6 +131,11 @@ class DeviceDescriptionTest(unittest.TestCase):
                     "void muse_apps_advertise(")))
             sources += [tmp / "apps_advertise.c", ROOT / "components/muse_apps/muse_apps_icons.c"]
             flags += ["-I", str(ROOT / "components/muse_apps"), "-DCONFIG_MUSE_WASM_APPS=1"]
+        if "-DCONFIG_MUSE_UI_CHARM=1" in defines:   # display.card, as muse_card.c advertises it
+            source = (ROOT / "components/muse/muse_card.c").read_text()
+            (tmp / "card_advertise.c").write_text('#include "cJSON.h"\n' + "\n".join(function_source(source, signature) for
+                                                  signature in ("static cJSON *param(", "void muse_card_advertise(")))
+            sources.append(tmp / "card_advertise.c")
         (tmp / "harness.c").write_text(harness)
         built = subprocess.run(
             [*cc, *flags, "-Wno-unused-function", *defines, str(tmp / "harness.c"), *map(str, sources),
@@ -193,6 +198,7 @@ static unsigned mg_face_max_bytes(void) {{ return 40960; }}
 int led_status_display_bits(void) {{ return bits; }}
 void ble_commands_register(cJSON *commands);
 void muse_apps_advertise(cJSON *commands);
+void muse_card_advertise(cJSON *commands);
 #include "register_family.h"   /* device_family and model_id */
 {functions.replace(cap, f"size <= {limit} && !json")}
 int main(void) {{
@@ -418,6 +424,21 @@ int main(void) {{
         # Apps are off in Settings until the person turns them on: then there are none to offer.
         for line in self.registrations(common, apps=True, apps_on=False):
             self.assertNotIn("app.run", json.loads(line)["params"]["commands_v2"])
+
+    def test_register_fits_on_a_charm_with_apps(self) -> None:
+        # The charm home's display.card beside the apps and the avatar face, at the longest names a gadget gets.
+        # Its screen has 16-bit colour (the last registration): the other depths are e-paper's.
+        overlay = (ROOT / "devices/sdkconfig.muse-waveshare-s3-175c").read_text()
+        model = [f"-D{line}" for line in overlay.splitlines() if line.startswith("CONFIG_MUSE_DEVICE_MODEL_")]
+        self.assertEqual(len(model), 2)
+        options = ("HOMEHUB_TUNNEL", "HOMEHUB_NET_FORWARD", "HOMEHUB_LED_BACKEND_MUSE", "HOMEHUB_DISPLAY_COMMANDS",
+                   "MUSE_AVATAR_FACE", "MUSE_UI_CHARM")
+        line = self.registrations([*(f"-DCONFIG_{option}=1" for option in options), *model], "n" * 31, "d" * 31,
+                                  ssid='\\"' * 32, apps=True)[-1]
+        commands = json.loads(line)["params"]["commands_v2"]
+        self.assertLessEqual({"display.card", "display.draw_url", "face.set", "app.run"}, set(commands))
+        print(f"link.register, charm with apps: {len(line.encode())} of {REGISTER_LIMIT} bytes")
+        self.assertLessEqual(len(line.encode()) + 5, REGISTER_LIMIT)
 
     def test_boot_never_takes_a_register_into_a_larger_buffer(self) -> None:
         # The registration prints into the first of 2048, 2560, ... 8192 bytes it fits, and the session holds
