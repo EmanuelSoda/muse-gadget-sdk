@@ -22,6 +22,7 @@ import re
 import struct
 import sys
 import wave
+from email.utils import formatdate
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,7 @@ sys.path[:0] = [str(REPO / "mac"), str(REPO / "linux/src"), str(REPO / "linux/te
 import charm  # noqa: E402
 from musegadget import identity  # noqa: E402
 from musegadget.link_client import LinkSession  # noqa: E402
-from musegadget.noise import ApplicationResponse, BodyChunk, ServiceFrame, ServiceType  # noqa: E402
+from musegadget.noise import ApplicationResponse, BodyChunk, Header, ServiceFrame, ServiceType  # noqa: E402
 from test_link_client import FakeVm, Pipe  # noqa: E402
 from test_send_and_wait import ANSWER  # noqa: E402
 from test_streaming import chunk, connected  # noqa: E402
@@ -102,10 +103,23 @@ class Muse(FakeVm):
     def __init__(self, ws, answer="Hello there. The sky is clear."):
         super().__init__(ws)
         self.answer, self.asked, self.paths, self.registered = answer, [], [], None
+        self.files = {}   # what was sent whole, by path
+        self.made = {"picture": 1000, "idle": 1100, "call": 1100}   # when each was made; its ETag too
 
-    async def reply(self, stream, body=b"", status=200, end=True):
+    async def reply(self, stream, body=b"", status=200, end=True, headers=()):
         await self.send_frame(ServiceFrame.response(stream, ApplicationResponse(
-            status=status, body=body, end_body=end)))
+            status=status, headers=headers, body=body, end_body=end)))
+
+    async def send_file(self, frame, name, make):
+        """As the Gadget API serves the character: an ETag, the time it was made, and 304 for one already had."""
+        made = self.made[name]
+        tag = f'"{name}-{made}"'
+        if any(h.key.lower() == "if-none-match" and h.value == tag for h in frame.value.headers):
+            return await self.reply(frame.stream_id, status=304)
+        self.files[name] = self.files.get(name, 0) + 1
+        await self.reply(frame.stream_id, make(), headers=[
+            Header("etag", tag), Header("last-modified", formatdate(made, usegmt=True)),
+            Header("date", formatdate(1200, usegmt=True))])
 
     async def serve(self):
         await self.handshake()
@@ -136,9 +150,10 @@ class Muse(FakeVm):
             elif path == "/api/gadget/identity":
                 await self.reply(frame.stream_id, json.dumps(IDENTITY).encode())
             elif "clip=" in path:
-                await self.reply(frame.stream_id, video(448, 768) if "call" in path else video(480, 480))
+                name = path.rpartition("=")[2]
+                await self.send_file(frame, name, lambda: video(448, 768) if name == "call" else video(480, 480))
             elif path.startswith("/api/gadget/avatar"):
-                await self.reply(frame.stream_id, picture())
+                await self.send_file(frame, "picture", picture)
             elif path == "/chat/subscribe":
                 chat = frame.stream_id
                 await self.reply(chat, end=False)
@@ -223,6 +238,46 @@ def test_a_question_is_answered_with_the_muses_picture_voice_and_words(tmp_path,
         await served
         vm.cancel()
         assert ("ready", False) in window.told
+    asyncio.run(asyncio.wait_for(scenario(), 40))
+
+
+def test_a_look_changed_elsewhere_shows_here_and_never_mixes_with_the_last(tmp_path, monkeypatch):
+    monkeypatch.setattr(charm, "LOOK_S", 0.05)
+
+    async def scenario():
+        window = Screen(tmp_path)
+        gadget, session, muse = make(window, tmp_path, monkeypatch)
+        stop, vm = asyncio.Event(), asyncio.ensure_future(muse.serve())
+        served = asyncio.ensure_future(gadget.serve(session, {}, stop))
+
+        def looks():
+            return muse.paths.count((ServiceType.SERVICE_GADGET, "/api/gadget/identity"))
+
+        async def more_looks(n=3):
+            seen = looks()
+            await until(lambda: looks() >= seen + n)
+        await until(lambda: any(k == "clip.talk" for k, _ in window.told))
+        await more_looks()
+        sent, told = dict(muse.files), [t for t in window.told if "clip" in t[0] or "avatar" in t[0]]
+        await more_looks()
+        assert muse.files == sent, "an unchanged character was read again"
+        assert told == [t for t in window.told if "clip" in t[0] or "avatar" in t[0]]
+
+        window.told.clear()
+        muse.made["picture"] = 1150   # the new picture; its videos are still being made
+        await more_looks()
+        assert [t[0] if t[0] == "avatar_face" else t for t in window.told] == [
+            ("clip.idle", "none"), ("clip.talk", "none"), "avatar_face"]
+        muse.made["idle"] = 1180
+        await until(lambda: window.told[-1][0] == "clip.idle")
+        await more_looks()
+        assert window.told[-1][0] == "clip.idle", "the last look's call video beside the new look"
+        muse.made["call"] = 1190
+        await until(lambda: window.told[-1][0] == "clip.talk")
+        assert len(list(tmp_path.glob("*.rgb565"))) == 2   # the old ones are gone
+        stop.set()
+        await served
+        vm.cancel()
     asyncio.run(asyncio.wait_for(scenario(), 40))
 
 

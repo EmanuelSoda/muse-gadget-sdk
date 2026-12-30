@@ -104,7 +104,7 @@ static void usage(FILE *out, const char *argv0)
             "  developer=true|false (Developer mode)\n"
             "  avatar_face=FILE.ppm|none (the avatar face: a panel-sized picture as the\n"
             "                      firmware draws it; Settings > Watch face appears)\n"
-            "  clip.idle|talk|work|wave=W H N MS FILE (the charm home's animations: raw RGB565)\n"
+            "  clip.idle|talk|work|wave=W H N MS FILE, or none (the charm home's animations: raw RGB565)\n"
             "  accent=RRGGBB      (the charm home's color)\n"
             "  avatar_face.pick=avatar|pixel  avatar_face.size=large|small (that page's state)\n"
             "  press=NAME         (a tap on a named control: about.fw, developer, dev.switch,\n"
@@ -155,13 +155,19 @@ static void render_for(uint32_t duration_ms, bool real_time)
     }
 }
 
-/* clip.NAME=W H N MS FILE: the charm home's animation, N pictures of raw RGB565 (muse_charm_clip_set). */
+/* clip.NAME=W H N MS FILE (or none): the charm home's animation, N pictures of raw RGB565 (muse_charm_clip_set). */
 static bool load_clip(const char *name, const char *value)
 {
     static const char *const NAMES[CHARM_CLIPS] = { "idle", "talk", "work", "wave" };
     static struct { void *at; size_t len; } loaded[CHARM_CLIPS];
     int kind = 0, path = 0;
     while (kind < CHARM_CLIPS && strcmp(name, NAMES[kind])) kind++;
+    if (kind < CHARM_CLIPS && !strcmp(value, "none")) {
+        muse_charm_clip_set(kind, NULL);
+        if (loaded[kind].at) munmap(loaded[kind].at, loaded[kind].len);
+        loaded[kind].at = NULL;
+        return true;
+    }
     charm_clip_t c;
     if (kind == CHARM_CLIPS || sscanf(value, "%d %d %d %d %n", &c.w, &c.h, &c.n, &c.ms, &path) != 4 || !path ||
         c.w < 2 || c.h < 2 || c.w > 4096 || c.h > 4096 || c.n < 1 || c.n > 100000 || c.ms < 1) {

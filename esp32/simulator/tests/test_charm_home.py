@@ -99,6 +99,7 @@ def main():
         clips = f"clip.idle=100 100 2 1000 {clip}\nclip.work=100 100 1 1000 {work}\n"
         seen = {render(folder, face + clips + f"advance={ms}\n")((233, 440)) for ms in (100, 600, 1100, 1600)}
         assert len(seen) > 1 and FIGURE not in seen, f"the animation doesn't play: {seen}"
+        near(render(folder, face + clips + "clip.idle=none\nclip.work=none\nadvance=600\n")((233, 440)), FIGURE, "no animation")
         near(render(folder, face + clips + "face=thinking\nadvance=600\n")((233, 440)), (0, 0, 255), "at work")
         # No meter on these: the ring says the mic is on.
         for what, scenario in (("locked", "passcode=1234\npasslock=true\nadvance=900\nface=listening\nring=true\n"),

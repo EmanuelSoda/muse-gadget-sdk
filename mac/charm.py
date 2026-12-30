@@ -30,6 +30,7 @@ import array
 import asyncio
 import colorsys
 import contextlib
+import email.utils
 import getpass
 import io
 import logging
@@ -42,6 +43,7 @@ import tempfile
 import threading
 import time
 import types
+import typing
 import wave
 from pathlib import Path
 
@@ -58,6 +60,7 @@ from musegadget.ble_setup import BluetoothUnavailable  # noqa: E402
 from musegadget.link_client import DeviceDescription, LinkSession, Outcome  # noqa: E402
 from musegadget.muse_turn import MuseTurn  # noqa: E402
 from musegadget.service import Service, send_and_wait  # noqa: E402
+from musegadget.noise import Header  # noqa: E402
 from musegadget.streaming import HTTPStatusError  # noqa: E402
 from musegadget.voice_audio import LiveAudio  # noqa: E402
 from musegadget.voice_call import (  # noqa: E402
@@ -75,6 +78,8 @@ CALL_APP_ID = "hatch-web"  # as voice-call sends: Muse refuses a call without on
 READ_S_PER_CHAR = 0.06   # a page without speech stays this long
 TICK_S = 0.05
 MAX_PICTURE_BYTES = 8 * 1024 * 1024
+LOOK_S = 20               # how often the character is looked at for a change
+LOOK_LATE_S = 3600        # a new look's videos are made by then
 CLIP_PX, CLIP_FPS = 400, 24   # the animations' size, as the home shows them, and speed
 IDENTITY_PATH = "/api/gadget/identity"
 GUIDE = """# Charm preview
@@ -311,6 +316,19 @@ def picture_path(identity_reply: object) -> str | None:
     return url
 
 
+class File(typing.NamedTuple):
+    etag: str | None
+    modified: float | None
+    data: bytes
+
+
+def http_time(value: str | None) -> float | None:
+    try:
+        return email.utils.parsedate_to_datetime(value).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
 def clip_paths(identity_reply: dict) -> dict[str, tuple[str, str]]:
     """The Muse's own videos of its character, by the window's name for them, each with ffmpeg's
     crop.
@@ -334,7 +352,7 @@ def write_clip(video: bytes, crop: str, path: Path) -> int:
     import imageio_ffmpeg
     source = path.with_suffix(".mp4")
     source.write_bytes(video)
-    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file",
+    subprocess.run(["/usr/bin/nice", imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file",
                     "-f", "mp4", "-i", str(source), "-t", "12", "-an", "-vf",
                     f"{crop},fps={CLIP_FPS},scale={CLIP_PX}:{CLIP_PX}:flags=lanczos", "-pix_fmt", "rgb565le",
                     "-f", "rawvideo", str(path)], check=True, capture_output=True, timeout=60)
@@ -401,7 +419,14 @@ class Charm(Service):
     _call_task = None
     _vm = None
     _sound = True
+    _look = None       # the shown picture's ETag
+    _look_at = None    # when it was made
+    _accent = None
     _clips = 0
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self._shown = {}   # the playing animations: name -> (ETag, file)
 
     async def serve(self, session, vm, stop) -> Outcome:
         self._vm = vm
@@ -421,50 +446,97 @@ class Charm(Service):
         await session.wait_registered(60)
         self.window.set(link="online", ready=True)
         print("Connected. Hold Space (or Talk) in the window and speak, or type here and press Return.", flush=True)
-        try:
-            await self._character(session)
-        except Exception as exc:  # noqa: BLE001 - the stand-in stays; talking works without it
-            print(f"Couldn't get your Muse's picture ({type(exc).__name__}).")
-        await asyncio.Event().wait()
+        while True:
+            busy = [t for t in (self._turn, self._call_task) if t is not None and not t.done()]
+            if not busy:
+                try:
+                    await self._character(session)
+                except Exception as exc:  # noqa: BLE001 - what's shown stays; talking works without it
+                    log.info("character: %s", type(exc).__name__)
+                    if self._look is None:
+                        print(f"Couldn't get your Muse's picture yet ({type(exc).__name__}).")
+            await asyncio.sleep(LOOK_S)
 
     async def _character(self, session) -> None:
+        """Shows the account's character as it is now. Muse has no notice for a change, and its files keep their
+        addresses, so each is asked for by its ETag: an unchanged one costs a few bytes."""
         reply = await session.request("GET", IDENTITY_PATH, service="gadget")
         path = picture_path(reply["response"])
         if not path:
-            print(f"Your Muse has no picture to show (HTTP {reply['status']}); the stand-in stays.")
+            if self._look is None and reply["status"] == 200:
+                self._look = ""
+                print("Your Muse has no picture to show; the stand-in stays.")
             return
         color = accent(reply["response"]["result"]["avatar"].get("chat_theme_color"))
-        if color:
+        if color and color != self._accent:
+            self._accent = color
             self.window.set(accent=color)
-        face = self.window.folder / "muse.ppm"
-        await asyncio.to_thread(write_face, await self._file(session, path), face)
-        self.window.set(avatar_face=face)
-        print("Your Muse's own picture is the character now.")
-        try:
-            await self._animations(session, clip_paths(reply["response"]))
-        except Exception as exc:  # noqa: BLE001 - the still picture moves instead
-            print(f"Couldn't get your Muse's animations ({type(exc).__name__}).")
-
-    async def _animations(self, session, clips: dict) -> None:
+        original = path.partition("&size=")[0]   # its own date, not a smaller copy's
+        look = await self._file(session, original, self._look, body=False)
+        if look:
+            face = self.window.folder / "muse.ppm"
+            picture = await self._file(session, path)
+            await asyncio.to_thread(write_face, picture.data, face)
+            print("Your Muse's character has a new look." if self._look else
+                  "Your Muse's own picture is the character now.", flush=True)
+            log.info("character: a new picture")
+            self._look, self._look_at = look.etag or "", look.modified
+            for name in list(self._shown):   # the last look's
+                self._drop(name)
+            self.window.set(avatar_face=face)
+        clips = clip_paths(reply["response"])
+        for name in set(self._shown) - set(clips):
+            self._drop(name)
         for name, (url, crop) in clips.items():
-            self._clips += 1   # a new file each time: the window still plays the last one
-            raw = self.window.folder / f"{name}{self._clips}.rgb565"
-            count = await asyncio.to_thread(write_clip, await self._file(session, url), crop, raw)
-            self.window.set(**{f"clip.{name}": f"{CLIP_PX} {CLIP_PX} {count} {round(1000 / CLIP_FPS)} {raw}"})
-        if clips:
-            print("...and it moves as in the Muse app.", flush=True)
+            try:
+                await self._animation(session, name, url, crop)
+            except Exception as exc:  # noqa: BLE001 - the still picture moves instead; asked again next time
+                log.info("character: %s: %s", name, type(exc).__name__)
 
-    async def _file(self, session, path: str) -> bytes:
-        data = bytearray()
-        async with session.stream_http("GET", path, service="gadget",
+    async def _animation(self, session, name: str, url: str, crop: str) -> None:
+        shown = self._shown.get(name)
+        # A new look's videos come a minute or more after its picture: until then these are the last look's.
+        video = await self._file(session, url, shown and shown[0], newer_than=self._look_at)
+        if not video:
+            return
+        self._clips += 1   # a new file each time: the window still plays the last one
+        raw = self.window.folder / f"{name}{self._clips}.rgb565"
+        count = await asyncio.to_thread(write_clip, video.data, crop, raw)
+        self.window.set(**{f"clip.{name}": f"{CLIP_PX} {CLIP_PX} {count} {round(1000 / CLIP_FPS)} {raw}"})
+        if shown:
+            shown[1].unlink(missing_ok=True)
+        self._shown[name] = video.etag, raw
+        log.info("character: a new animation, %s", name)
+
+    def _drop(self, name: str) -> None:
+        self.window.set(**{f"clip.{name}": "none"})
+        self._shown.pop(name)[1].unlink(missing_ok=True)
+
+    async def _file(self, session, path: str, etag: str | None = None, body: bool = True,
+                    newer_than: float | None = None) -> File | None:
+        """The file, or None when it's still the one with this ETag, or is from before `newer_than`. A picture that
+        old has no videos on the way (LOOK_LATE_S), so then any will do."""
+        headers = [Header("If-None-Match", etag)] if etag else []
+        async with session.stream_http("GET", path, service="gadget", headers=headers,
                                        max_buffer_bytes=MAX_PICTURE_BYTES) as stream:
+            if stream.status == 304:
+                return None
             if stream.status != 200:
                 raise ConnectionError(f"HTTP {stream.status}")
-            async for chunk in stream:
-                data += chunk
-                if len(data) > MAX_PICTURE_BYTES:
-                    raise ValueError("the file is too large")
-        return bytes(data)
+            said = {h.key.lower(): h.value for h in stream.headers}
+            file = File(said.get("etag"), http_time(said.get("last-modified")), b"")
+            now = http_time(said.get("date")) or time.time()
+            if newer_than and file.modified and file.modified < newer_than and now - newer_than < LOOK_LATE_S:
+                return None
+            if etag and file.etag == etag:
+                return None
+            data = bytearray()
+            if body:
+                async for chunk in stream:
+                    data += chunk
+                    if len(data) > MAX_PICTURE_BYTES:
+                        raise ValueError("the file is too large")
+        return file._replace(data=bytes(data))
 
     async def run_window(self) -> None:
         """The window's events, until it closes."""
