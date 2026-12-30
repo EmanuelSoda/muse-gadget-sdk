@@ -88,6 +88,7 @@ BOARD_RETRY_S = 300       # after animations for a board that couldn't be made o
 LOOK_LATE_S = 3600        # a new look's videos are made by then
 CLIP_PX, CLIP_FPS = 400, 24   # the animations' size, as the home shows them, and speed
 CARE = r"1( \d{1,4}){3}( [01]){2} \d{1,12}"   # the window's line for the charm's needs (muse_care.h)
+CHOICES = {"look": "auto|dark|light", "orientation": "[0-4]"}   # made in the window's Settings, kept for next time
 IDENTITY_PATH = "/api/gadget/identity"
 GUIDE = """# Charm preview
 
@@ -724,27 +725,36 @@ class Charm(Service):
             elif event == "away":
                 log.info("a press while not connected")
             elif event == "care" and re.fullmatch(CARE, rest):
-                self._save_care(rest)
+                self._save("care", rest)   # how fed, amused and rested the charm is
+            elif event in CHOICES and re.fullmatch(CHOICES[event], rest):
+                self._save(f"choice-{event}", rest)
             elif event == "error":
                 log.info("window: %s", rest)
                 print("Window: " + rest)
         self.stop()
 
     @staticmethod
-    def _save_care(line: str) -> None:
-        """How fed, amused and rested the charm is: kept for next time, on this Mac only."""
-        path = config.state_dir() / "care"
+    def _save(name: str, line: str) -> None:
+        """Kept for next time, on this Mac only."""
+        path = config.state_dir() / name
         try:
             path.with_suffix(".part").write_text(line)
             path.with_suffix(".part").replace(path)
         except OSError as exc:
-            log.info("care: not kept: %s", type(exc).__name__)
+            log.info("%s: not kept: %s", name, type(exc).__name__)
 
     def restore_care(self) -> None:
         with contextlib.suppress(OSError, ValueError):
             line = (config.state_dir() / "care").read_text()
             if re.fullmatch(CARE, line):
                 self.window.set(care=line)
+
+    def restore_choices(self) -> None:
+        for name, allowed in CHOICES.items():
+            with contextlib.suppress(OSError, ValueError):
+                line = (config.state_dir() / f"choice-{name}").read_text()
+                if re.fullmatch(allowed, line):
+                    self.window.set(**{name: line})
 
     def ask_text(self, text: str) -> None:
         self._stop_turn()
@@ -948,6 +958,7 @@ async def run_charm(window: Window, face: Path | None, as_device: bool = False) 
         if charm._look is None:
             window.set(avatar_face=face)
         window.set(**{"avatar_face.pick": "avatar"})
+    charm.restore_choices()
     charm.restore_care()
     await charm.restore_clips()
     loop = asyncio.get_running_loop()
@@ -1015,7 +1026,8 @@ def main() -> int:
     if args.forget:
         config.forget_owner()
         Kept().forget()
-        (config.state_dir() / "care").unlink(missing_ok=True)
+        for name in ("care", *(f"choice-{choice}" for choice in CHOICES)):
+            (config.state_dir() / name).unlink(missing_ok=True)
         (config.state_dir() / config.SDK_TOKEN_FILE).unlink(missing_ok=True)
         print("Forgotten on this Mac. Remove the device in the Muse app too (Settings > Devices).")
         return 0

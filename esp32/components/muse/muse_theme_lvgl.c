@@ -35,7 +35,7 @@ typedef struct entry {
 static entry_t *s_styles;
 static muse_theme_palette_t s_palette={false,0,true};
 static atomic_uint s_background;
-static uint32_t s_epoch;
+static uint32_t s_epoch,s_paper=0xffffff;
 static bool s_light,s_applied;
 static bool foreground(lv_style_prop_t prop,lv_style_selector_t sel) {
     lv_part_t part=lv_obj_style_get_selector_part(sel);
@@ -87,12 +87,15 @@ removed:
     lv_obj_add_style(obj,&target->style,selector);
 }
 uint32_t muse_theme_background(void) {return atomic_load(&s_background);}
+void muse_theme_set_paper(uint32_t rgb) {s_paper=rgb&0xffffff;s_epoch=0;}
+uint32_t muse_theme_color(uint32_t legacy,bool fg) {return muse_theme_map(&s_palette,legacy,fg);}
 bool muse_theme_lvgl_tick(void) {
     if(!lv_display_get_default())return false;
     uint32_t epoch=muse_theme_epoch();
     if(epoch==s_epoch)return false;
     s_epoch=epoch;uint32_t hint=muse_theme_hint();
     s_palette=muse_theme_palette(muse_theme_mode(),(hint&0x1000000u)!=0,hint);
+    if(s_palette.light && s_palette.background==0xffffff)s_palette.background=s_paper;
     atomic_store(&s_background,s_palette.background);
 #if LV_USE_THEME_DEFAULT
     if(!s_applied || s_palette.light!=s_light) {

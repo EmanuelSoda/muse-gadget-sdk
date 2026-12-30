@@ -96,7 +96,7 @@
 #define LV_USE_DRAW_SDL 0
 #define LV_USE_SDL 1
 #define LV_SDL_INCLUDE_PATH <SDL.h>
-#define LV_SDL_RENDER_MODE LV_DISPLAY_RENDER_MODE_DIRECT
+#define LV_SDL_RENDER_MODE LV_DISPLAY_RENDER_MODE_PARTIAL   /* the only one that turns the picture (sim_motion.c) */
 #define LV_SDL_BUF_COUNT 1
 #define LV_SDL_ACCELERATED 0
 #define LV_SDL_FULLSCREEN 0

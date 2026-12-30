@@ -64,6 +64,8 @@ microphone.
 | Click the top of the screen | The clock, Talk, Speaker and Call, for a few seconds |
 | Click the pink heart there | Looking after it: Feed, Play and Nap, around its three needs |
 | Hold the green Call button | A live call; End call finishes it |
+| Press R | Turning the charm a quarter, as you would in your hand: the picture stays upright |
+| Settings > Appearance | Dark, light, or light by day and dark at night |
 | Type in the terminal | Sending a message as text |
 | Esc | Quitting |
 

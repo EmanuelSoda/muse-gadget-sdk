@@ -50,6 +50,15 @@ Settings > Wi-Fi offers a setup from a phone's camera and browser: [wifi-portal.
 A note you said while the network was away is kept and sent when it's back, up to two of them: a restart loses them,
 and a third takes the oldest one's place.
 
+## Light, dark and turned
+
+Settings > Appearance has dark, light (warm paper in place of black), and Day and night: light from 7 to 19. Dark is the
+start, and spends the least battery: on this panel black pixels are off.
+
+Settings > Display > Orientation starts at Auto: held any way up, the picture turns upright, and Talk moves to stay
+beside the top button's new place. It holds still while you touch it, talk, or read a reply. The four fixed angles leave
+the sensor out of it. If upright is wrong, hold the charm as you like it for a second and tap Set upright.
+
 ## Buttons
 
 | | |
@@ -90,4 +99,6 @@ the reply is then the app's to speak.
    skipped.
 3. Talk by the top button and on the screen, a long reply spoken aloud, then a call with no phone near, and one through
    the phone. In a call, the console's free internal memory: Wi-Fi, Bluetooth and the call share it.
-4. An hour on battery with the screen on, and a night asleep.
+4. Upright with both buttons on the right, then turned to each side: the picture follows, a tap lands where it's drawn,
+   and Talk is beside the top button. In the light look, the character's edges.
+5. An hour on battery with the screen on, and a night asleep.

@@ -15,6 +15,8 @@
  */
 
 #include "muse_home.h"
+#include "muse_theme_lvgl.h"
+#include "muse_rotation.h"
 #include "muse_letters.h"
 
 #include <math.h>
@@ -267,7 +269,7 @@ static void build_battery(lv_obj_t *p, int x, int y)
     lv_obj_remove_style_all(s_batt);
     lv_obj_set_size(s_batt, g->batt_w, g->batt_h);
     lv_obj_set_style_border_width(s_batt, g->batt_stroke, 0);
-    lv_obj_set_style_border_color(s_batt, lv_color_hex(COLOR_BATTERY), 0);
+    muse_theme_set_style_border_color(s_batt, lv_color_hex(COLOR_BATTERY), 0);
     lv_obj_set_style_radius(s_batt, g->batt_r, 0);
     lv_obj_set_style_pad_all(s_batt, g->batt_gap, 0);
     lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -283,7 +285,7 @@ static void build_battery(lv_obj_t *p, int x, int y)
     lv_obj_remove_style_all(s_batt_nub);
     lv_obj_set_size(s_batt_nub, g->nub_w, g->nub_h);
     lv_obj_set_style_bg_opa(s_batt_nub, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_batt_nub, lv_color_hex(COLOR_BATTERY), 0);
+    muse_theme_set_style_bg_color(s_batt_nub, lv_color_hex(COLOR_BATTERY), 0);
     lv_obj_remove_flag(s_batt_nub, LV_OBJ_FLAG_CLICKABLE);
 }
 
@@ -296,7 +298,7 @@ static lv_obj_t *top_icon(lv_obj_t *p, muse_icon_t icon)
     lv_obj_t *img = lv_image_create(p);
     lv_image_set_src(img, d);
     lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_image_recolor(img, lv_color_hex(COLOR_BATTERY), 0);
+    muse_theme_set_style_image_recolor(img, lv_color_hex(COLOR_BATTERY), 0);
     lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
     lv_obj_add_flag(img, LV_OBJ_FLAG_HIDDEN);
     return img;
@@ -456,7 +458,7 @@ static void build_top_row(lv_obj_t *p)
         s_bolt = lv_image_create(p);
         lv_image_set_src(s_bolt, bolt);
         lv_obj_remove_flag(s_bolt, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_image_recolor(s_bolt, lv_color_hex(COLOR_BATTERY), 0);
+        muse_theme_set_style_image_recolor(s_bolt, lv_color_hex(COLOR_BATTERY), 0);
         lv_obj_set_style_image_recolor_opa(s_bolt, LV_OPA_COVER, 0);
         lv_obj_add_flag(s_bolt, LV_OBJ_FLAG_HIDDEN);
     }
@@ -484,7 +486,7 @@ static void tick_battery(void)
         int inner = lv_obj_get_content_width(s_batt);
         lv_obj_set_width(s_batt_fill, inner * clampi(p.battery_pct, 4, 100) / 100);
         uint32_t c = state == 2 ? COLOR_BATTERY_LOW : COLOR_BATTERY;
-        lv_obj_set_style_bg_color(s_batt_fill, lv_color_hex(c), 0);
+        muse_theme_set_style_bg_color(s_batt_fill, lv_color_hex(c), 0);
         shown_pct = p.battery_pct;
         shown_state = state;
     }
@@ -711,7 +713,7 @@ static void show_speaker(void)
                            !on ? CHARM_RED : muse_board->rim_talk_blue ? CHARM_YELLOW : CHARM_BLUE);
         return;
     }
-    lv_obj_set_style_bg_color(s_spk, lv_color_hex(on ? COLOR_SPEAKER : COLOR_MUTED), 0);
+    muse_theme_set_style_bg_color(s_spk, lv_color_hex(on ? COLOR_SPEAKER : COLOR_MUTED), 0);
     muse_icon_set(s_spk_icon, on ? MUSE_ICON_VOLUME_UP : MUSE_ICON_VOLUME_OFF,
                   muse_icon_button_glyph(s_g.button_d), 0xffffff);
 }
@@ -757,19 +759,19 @@ static void build_slider(void)
     lv_obj_remove_style_all(card);
     lv_obj_set_size(card, (int)lroundf(300 * k), (int)lroundf(96 * k));
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(card, lv_color_hex(COLOR_CARD), 0);
+    muse_theme_set_style_bg_color(card, lv_color_hex(COLOR_CARD), 0);
     lv_obj_set_style_radius(card, (int)lroundf(24 * k), 0);
     lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_align(card, LV_ALIGN_CENTER, 0, s_g.button_y);
     s_slider_val = lv_label_create(card);
     lv_obj_set_style_text_font(s_slider_val, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(s_slider_val, lv_color_hex(COLOR_TEXT), 0);
+    muse_theme_set_style_text_color(s_slider_val, lv_color_hex(COLOR_TEXT), 0);
     lv_obj_align(s_slider_val, LV_ALIGN_TOP_MID, 0, (int)lroundf(10 * k));
     /* Who changed it, when that wasn't the gadget ("Set by phone"),
      * under the level; the card grows by its line while it shows. */
     s_slider_by = lv_label_create(card);
     lv_obj_set_style_text_font(s_slider_by, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(s_slider_by, lv_color_hex(COLOR_DIM), 0);
+    muse_theme_set_style_text_color(s_slider_by, lv_color_hex(COLOR_DIM), 0);
     lv_label_set_text(s_slider_by, "");
     lv_obj_align(s_slider_by, LV_ALIGN_TOP_MID, 0,
                  (int)lroundf(10 * k) + lv_font_get_line_height(&lv_font_montserrat_20) + 2);
@@ -779,9 +781,9 @@ static void build_slider(void)
     lv_obj_set_height(s_slider, 12);
     lv_obj_align(s_slider, LV_ALIGN_BOTTOM_MID, 0, -(int)lroundf(22 * k));
     lv_slider_set_range(s_slider, 0, 100);
-    lv_obj_set_style_bg_color(s_slider, lv_color_hex(0x2a2345), LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_slider, lv_color_hex(COLOR_ACCENT), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(s_slider, lv_color_hex(COLOR_TEXT), LV_PART_KNOB);
+    muse_theme_set_style_bg_color(s_slider, lv_color_hex(0x2a2345), LV_PART_MAIN);
+    muse_theme_set_style_bg_color(s_slider, lv_color_hex(COLOR_ACCENT), LV_PART_INDICATOR);
+    muse_theme_set_style_bg_color(s_slider, lv_color_hex(COLOR_TEXT), LV_PART_KNOB);
     lv_obj_set_ext_click_area(s_slider, 16);
     lv_obj_add_event_cb(s_slider, on_slider, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(s_slider, on_slider, LV_EVENT_RELEASED, NULL);
@@ -897,7 +899,7 @@ static void show_call(void)
     }
     /* In a call it's End call: the red disc with call_end. */
     uint32_t bg = !ready ? COLOR_CALL_OFF : muse_call_active() ? 0xe0393b : pressed ? COLOR_CALL_PRESSED : COLOR_CALL;
-    lv_obj_set_style_bg_color(s_call, lv_color_hex(bg), 0);
+    muse_theme_set_style_bg_color(s_call, lv_color_hex(bg), 0);
     muse_icon_set(s_call_icon, muse_call_active() ? MUSE_ICON_CALL_END : MUSE_ICON_CALL,
                   muse_icon_button_glyph(s_g.button_d), ready ? 0xffffff : COLOR_CALL_OFF_ICON);
 }
@@ -987,7 +989,7 @@ static lv_obj_t *button_disc(lv_obj_t *p, int x, int y, int d, uint32_t color)
     lv_obj_set_size(b, d, d);
     lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(color), 0);
+    muse_theme_set_style_bg_color(b, lv_color_hex(color), 0);
     lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(b, 8);
@@ -1020,32 +1022,54 @@ static int rim_clear_w(int w, int y1, int y2)
 static const lv_event_code_t HOLD_EVENTS[] = { LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED,
                                                LV_EVENT_PRESS_LOST, LV_EVENT_SHORT_CLICKED };
 
+/* Where Talk and Speaker go with the picture turned `turn` quarters on the glass: beside their keys. */
+static void charm_degs(unsigned turn, int *talk, int *speaker)
+{
+    muse_xy_t t = muse_inverse_vector(muse_board->talk_hint.x, muse_board->talk_hint.y, turn);
+    muse_xy_t s = muse_inverse_vector(muse_board->speaker_hint.x, muse_board->speaker_hint.y, turn);
+    if (!s.x && !s.y) {   /* a board without a speaker key (the Waveshare 1.75C): across from Talk */
+        s = (muse_xy_t){ -t.x, t.y };
+    }
+    *talk = muse_charm_key_deg(t.x, t.y);
+    *speaker = muse_charm_key_deg(s.x, s.y);
+}
+
+void muse_home_turned(unsigned turn)
+{
+    if (!muse_charm_on() || !s_root) {
+        return;
+    }
+    int talk, speaker;
+    charm_degs(turn, &talk, &speaker);
+    int call = muse_charm_call_deg(talk, speaker);
+    muse_charm_rim_move(s_talk, talk);
+    muse_charm_rim_move(s_spk, speaker);
+#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+    muse_charm_rim_move(s_call, call);
+#endif
+    muse_charm_play_place(talk, speaker, call);
+}
+
 /* The charm home's text and rim controls (muse_charm.h). */
 static void build_charm(const muse_home_geom_t *g)
 {
     const muse_type_t *type = muse_type(g->short_side);
-    lv_obj_set_style_text_color(s_time, lv_color_hex(CHARM_TEXT), 0);
+    muse_theme_set_style_text_color(s_time, lv_color_hex(CHARM_TEXT), 0);
     lv_obj_set_style_text_font(s_line, muse_letters(type->row), 0);
-    lv_obj_set_style_text_color(s_line, lv_color_hex(CHARM_DIM), 0);
+    muse_theme_set_style_text_color(s_line, lv_color_hex(CHARM_DIM), 0);
     lv_obj_set_width(s_line, 230);   /* between the controls */
     lv_obj_set_height(s_line, lv_font_get_line_height(type->row));
     lv_obj_align(s_line, LV_ALIGN_TOP_MID, 0, g->date_top - muse_type_ink_top(type->row, 'H'));
     s_title = lv_label_create(s_root);
     lv_obj_set_style_text_font(s_title, muse_letters(type->conn), 0);
-    lv_obj_set_style_text_color(s_title, lv_color_hex(CHARM_TEXT), 0);
+    muse_theme_set_style_text_color(s_title, lv_color_hex(CHARM_TEXT), 0);
     lv_obj_set_style_text_align(s_title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(s_title, 196);
     lv_label_set_long_mode(s_title, LV_LABEL_LONG_MODE_DOTS);
     lv_label_set_text(s_title, "");
 
-    int talk = muse_charm_key_deg(muse_board->talk_hint.x, muse_board->talk_hint.y);
-    /* A board without a speaker key (the Waveshare 1.75C): across from Talk. */
-    muse_button_hint_t spk = muse_board->speaker_hint;
-    if (!spk.x && !spk.y) {
-        spk.x = -muse_board->talk_hint.x;
-        spk.y = muse_board->talk_hint.y;
-    }
-    int speaker = muse_charm_key_deg(spk.x, spk.y);
+    int talk, speaker;
+    charm_degs(0, &talk, &speaker);
     if (muse_board->audio_init || muse_board->mic_init) {
         s_talk = muse_charm_rim(s_root, talk, 30, MUSE_ICON_MIC, muse_board->rim_talk_blue ? CHARM_BLUE : CHARM_YELLOW);
         for (size_t i = 0; i < sizeof(HOLD_EVENTS) / sizeof(HOLD_EVENTS[0]); i++) {
@@ -1105,7 +1129,7 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
     const muse_type_t *type = muse_type(g->short_side);
     s_time = lv_label_create(s_root);
     lv_obj_set_style_text_font(s_time, type->time, 0);
-    lv_obj_set_style_text_color(s_time, lv_color_hex(COLOR_TEXT), 0);
+    muse_theme_set_style_text_color(s_time, lv_color_hex(COLOR_TEXT), 0);
     lv_label_set_text(s_time, "");
     lv_obj_align(s_time, LV_ALIGN_TOP_MID, 0, g->time_top - muse_type_ink_top(type->time, '0'));
 
@@ -1113,7 +1137,7 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
     s_line = lv_label_create(s_root);
     s_line_color = UINT32_MAX;
     lv_obj_set_style_text_font(s_line, type->date, 0);
-    lv_obj_set_style_text_color(s_line, lv_color_hex(COLOR_DIM), 0);
+    muse_theme_set_style_text_color(s_line, lv_color_hex(COLOR_DIM), 0);
     lv_obj_set_style_text_align(s_line, LV_TEXT_ALIGN_CENTER, 0);
     /* Between the StopWatch's rim key icons (+-144 px at 466) where it has them. */
     lv_obj_set_width(s_line, (int)lroundf((muse_board->rim_controls ? 240 : 330) * k));
@@ -1131,7 +1155,7 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
      * them. */
     s_state = lv_label_create(s_root);
     lv_obj_set_style_text_font(s_state, type->small, 0);
-    lv_obj_set_style_text_color(s_state, lv_color_hex(COLOR_DIM), 0);
+    muse_theme_set_style_text_color(s_state, lv_color_hex(COLOR_DIM), 0);
     lv_label_set_text(s_state, "");
     int state_y = g->state_top - muse_type_ink_top(type->small, 'H');
     lv_obj_align(s_state, LV_ALIGN_TOP_MID, 0, state_y);
@@ -1157,7 +1181,7 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
     }
     s_name = lv_label_create(s_root);
     lv_obj_set_style_text_font(s_name, type->date, 0);
-    lv_obj_set_style_text_color(s_name, lv_color_hex(COLOR_TEXT), 0);
+    muse_theme_set_style_text_color(s_name, lv_color_hex(COLOR_TEXT), 0);
     lv_obj_set_style_text_align(s_name, LV_TEXT_ALIGN_CENTER, 0);
     {
         double a = muse_home_safe_half(name_top, g->ring);
@@ -1206,7 +1230,7 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
         lv_obj_remove_flag(s_call_ring, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_arc_opa(s_call_ring, LV_OPA_TRANSP, LV_PART_MAIN);
         lv_obj_set_style_arc_width(s_call_ring, rw, LV_PART_INDICATOR);
-        lv_obj_set_style_arc_color(s_call_ring, lv_color_hex(0xffffff), LV_PART_INDICATOR);
+        muse_theme_set_style_arc_color(s_call_ring, lv_color_hex(0xffffff), LV_PART_INDICATOR);
         lv_obj_set_style_arc_rounded(s_call_ring, false, LV_PART_INDICATOR);
         lv_obj_add_flag(s_call_ring, LV_OBJ_FLAG_HIDDEN);
         static const lv_event_code_t CALL_EVENTS[] = { LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED,
@@ -1227,8 +1251,8 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
     if (muse_charm_on()) {   /* a round button: it's on the character */
         lv_obj_set_style_radius(s_lock, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(s_lock, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(s_lock, lv_color_hex(CHARM_NIGHT), 0);
-        lv_obj_set_style_outline_color(s_lock, lv_color_hex(CHARM_NIGHT), 0);
+        muse_theme_set_style_bg_color(s_lock, lv_color_hex(CHARM_NIGHT), 0);
+        muse_theme_set_style_outline_color(s_lock, lv_color_hex(CHARM_NIGHT), 0);
         lv_obj_set_style_outline_width(s_lock, box / 3 + 1, 0);
         lv_obj_set_style_outline_pad(s_lock, -1, 0);
     }
@@ -1298,7 +1322,7 @@ static void bench_build(const muse_home_geom_t *g, int lock_top)
     }
     lv_label_set_text(s_bench, MUSE_HOME_BENCH_TEXT);
     lv_obj_set_style_text_font(s_bench, s_bench_font, 0);
-    lv_obj_set_style_text_color(s_bench, lv_color_hex(COLOR_BENCH), 0);
+    muse_theme_set_style_text_color(s_bench, lv_color_hex(COLOR_BENCH), 0);
     lv_obj_set_size(s_bench, sz.x, sz.y);
     lv_obj_set_pos(s_bench, s_bench_x, s_bench_y);
     lv_obj_set_flag(s_bench, LV_OBJ_FLAG_HIDDEN, !s_bench_shown);
@@ -1597,7 +1621,7 @@ void muse_home_tick(const muse_home_state_t *st)
      * change, or the date line redraws on every tick (a release candidate's bug). */
     if (!muse_charm_on() && color != s_line_color) {
         s_line_color = color;
-        lv_obj_set_style_text_color(s_line, lv_color_hex(color), 0);
+        muse_theme_set_style_text_color(s_line, lv_color_hex(color), 0);
     }
     /* The name without "MuseGadget-": M5SW-43A0E4, as Connect a device lists it. */
     const char *name = "";
@@ -1815,7 +1839,7 @@ static void status_conn(void)
     /* A style set redraws the label even with the same value: only on a change. */
     if (color != s_st_conn_color) {
         s_st_conn_color = color;
-        lv_obj_set_style_text_color(s_st_conn, lv_color_hex(color), 0);
+        muse_theme_set_style_text_color(s_st_conn, lv_color_hex(color), 0);
     }
 }
 
@@ -1840,12 +1864,12 @@ static lv_obj_t *status_row(lv_obj_t *tile, const char *name, const lv_font_t *f
 {
     lv_obj_t *n = lv_label_create(tile);
     lv_obj_set_style_text_font(n, font, 0);
-    lv_obj_set_style_text_color(n, lv_color_hex(COLOR_DIM), 0);
+    muse_theme_set_style_text_color(n, lv_color_hex(COLOR_DIM), 0);
     lv_label_set_text(n, name);
     lv_obj_set_pos(n, x, y);
     lv_obj_t *v = lv_label_create(tile);
     lv_obj_set_style_text_font(v, font, 0);
-    lv_obj_set_style_text_color(v, lv_color_hex(COLOR_TEXT), 0);
+    muse_theme_set_style_text_color(v, lv_color_hex(COLOR_TEXT), 0);
     lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_width(v, w * 7 / 10);
     lv_label_set_long_mode(v, LV_LABEL_LONG_MODE_DOTS);
@@ -1867,7 +1891,7 @@ void muse_status_build(lv_obj_t *tile)
     int title_top = clampi(pr(42 * s), 4, 1000), title_caps = clampi(pr(15 * s), 9, 1000);
     lv_obj_t *title = lv_label_create(tile);
     lv_obj_set_style_text_font(title, type->title, 0);
-    lv_obj_set_style_text_color(title, lv_color_hex(COLOR_ACCENT), 0);
+    muse_theme_set_style_text_color(title, lv_color_hex(COLOR_ACCENT), 0);
     lv_label_set_text(title, "Status");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, title_top - muse_type_ink_top(type->title, 'H'));
 

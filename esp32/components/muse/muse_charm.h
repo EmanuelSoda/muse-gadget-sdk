@@ -57,7 +57,10 @@ extern "C" {
 #define CHARM_DIM    0xb9bac6
 #define CHARM_PINK   0xff86ad
 #define CHARM_NIGHT  0x9d86ff
+#define CHARM_GRIP   0x5c5c68
+#define CHARM_BUBBLE 0x26262e
 #define CHARM_CARD   0x1f1f25   /* a row on the pages: Settings, the passcode, Status */
+#define CHARM_PAPER  0xfbf3e4   /* the light look's ground, in place of black */
 /* The charm home's color where it's on, else the page's own. */
 #define CHARM_OR(charm, plain) (muse_charm_on() ? (charm) : (plain))
 
@@ -82,6 +85,9 @@ static inline bool muse_charm_on(void) { return true; }
 /* Where a control goes for a key hint at (x, y) from the panel's center: its
  * middle, in degrees clockwise from 3 o'clock, kept clear of the clock. */
 int muse_charm_key_deg(int x, int y);
+/* A control moved to `mid_deg`, and the character's own with the others: the screen turned. */
+void muse_charm_rim_move(lv_obj_t *rim, int mid_deg);
+void muse_charm_play_place(int talk_deg, int speaker_deg, int call_deg);
 /* A free place for Call beside the other two. */
 int muse_charm_call_deg(int talk, int speaker);
 
@@ -123,6 +129,15 @@ bool muse_charm_listening(void);
  * (the background turns black); mask is w x h bytes of work.
  */
 void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h);
+
+/* The light look (Settings > Appearance): the colors above are the dark one's, and what stands for each on paper is
+ * muse_theme_policy.c's. The character's pictures stay cut on black, which is drawn as the ground: anything of the
+ * character's own is lighter than CHARM_EMPTY. */
+#define CHARM_EMPTY(v) (((v) & 0xf79eu) == 0)   /* of RGB565; a video's black isn't quite */
+uint32_t muse_charm_shade(uint32_t color);      /* a shape's, drawn without styles */
+void muse_charm_theme_changed(void);            /* LVGL's task, after the theme's tick */
+/* Automatic: light by day. Every frame. */
+void muse_charm_daylight(void);
 
 /* The color of the sound wave, the tag and the thinking arc. */
 void muse_charm_accent_set(uint32_t rgb);
@@ -220,6 +235,8 @@ lv_obj_t *muse_charm_pick(lv_obj_t *parent, bool builtin);
 void muse_charm_pick_set(lv_obj_t *pick, bool picked, int cx, int cy);
 #else
 static inline bool muse_charm_on(void) { return false; }
+static inline void muse_charm_rim_move(lv_obj_t *rim, int mid_deg) { (void)rim; (void)mid_deg; }
+static inline void muse_charm_play_place(int talk, int speaker, int call) { (void)talk; (void)speaker; (void)call; }
 static inline int muse_charm_key_deg(int x, int y) { (void)x; (void)y; return 0; }
 static inline int muse_charm_call_deg(int t, int s) { (void)t; (void)s; return 0; }
 static inline lv_obj_t *muse_charm_rim(lv_obj_t *p, int m, int s, muse_icon_t i, uint32_t c)
@@ -245,6 +262,8 @@ typedef enum { CHARM_AT_REST, CHARM_AT_TALK, CHARM_AT_CONTROLS, CHARM_AT_REPLY }
 typedef enum { CHARM_CALM, CHARM_DIZZY, CHARM_NAPPING } charm_react_t;
 static inline charm_react_t muse_charm_reacting(uint32_t *ms) { (void)ms; return CHARM_CALM; }
 static inline int muse_charm_sway(void) { return 0; }
+static inline void muse_charm_theme_changed(void) { }
+static inline void muse_charm_daylight(void) { }
 static inline void muse_charm_rims_reset(void) { }
 static inline void muse_charm_play_build(lv_obj_t *h, int t, int s, int c) { (void)h; (void)t; (void)s; (void)c; }
 static inline bool muse_charm_play_tap(int x, int y) { (void)x; (void)y; return false; }

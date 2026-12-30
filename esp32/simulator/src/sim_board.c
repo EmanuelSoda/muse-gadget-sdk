@@ -168,6 +168,15 @@ static bool sim_set_rotation(int quarter_turns)
     return true;
 }
 
+#if CONFIG_MUSE_MOTION_GESTURES
+/* The board has the sensor; the window's turns come from sim_motion.c. */
+static esp_err_t sim_no_motion(muse_motion_sample_t *out)
+{
+    (void)out;
+    return ESP_FAIL;
+}
+#endif
+
 /* As CONFIG_MUSE_UI_CHARM, on the boards that have it. */
 static void sim_charm(void)
 {
@@ -212,6 +221,9 @@ const muse_board_t *sim_board_get(void)
         s_board.aux_button = "bottom";
         s_board.talk_hint = (muse_button_hint_t){ LV_ALIGN_CENTER, 153, -129 };
         s_board.aux_hint = (muse_button_hint_t){ LV_ALIGN_CENTER, 153, 129 };
+#if CONFIG_MUSE_MOTION_GESTURES
+        s_board.motion_read = sim_no_motion;
+#endif
     } else if (which && !strcmp(which, "mosaico")) {
         s_board.name = "ESP-Mosaico Simulator";
         s_board.oled = true;

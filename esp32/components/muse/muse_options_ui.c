@@ -18,6 +18,7 @@
 #include "muse_options_ui.h"
 #include "muse_options.h"
 #include "muse_charm.h"
+#include "muse_letters.h"
 #include "muse_state.h"
 #include <stdint.h>
 #include <math.h>
@@ -105,8 +106,14 @@ void muse_options_ui_start(int width, int height, bool round, const lv_font_t *f
     s_font = font;
     if (muse_charm_on() && height >= 400) {   /* the replies' type; the captions' for what it lacks */
         static lv_font_t type;
+#if CONFIG_MUSE_CHARM_LETTERS
+        type = *muse_letters(&lv_font_montserrat_20);   /* it falls back on what muse_letters.c gives it */
+#else
         type = lv_font_montserrat_20;
+#endif
+#if !CONFIG_MUSE_CHARM_LETTERS
         type.fallback = font;
+#endif
         s_font = &type;
     }
     s_open = lv_button_create(lv_layer_top());
@@ -126,9 +133,9 @@ void muse_options_ui_start(int width, int height, bool round, const lv_font_t *f
     lv_obj_set_width(open_label, LV_SIZE_CONTENT);
     if (muse_charm_on()) {
         lv_obj_set_style_bg_opa(s_open, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(s_open, lv_color_hex(CHARM_YELLOW), 0);
+        muse_theme_set_style_bg_color(s_open, lv_color_hex(CHARM_YELLOW), 0);
         lv_obj_set_style_radius(s_open, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_text_color(open_label, lv_color_hex(CHARM_INK), 0);
+        muse_theme_set_style_text_color(open_label, lv_color_hex(CHARM_INK), 0);
         lv_obj_set_height(s_open, 48);
         lv_obj_set_style_pad_hor(s_open, 26, 0);
         lv_obj_center(open_label);
@@ -227,8 +234,8 @@ void muse_options_ui_tick(bool available)
                 if (muse_charm_on()) {
                     static const uint32_t COLORS[] = { CHARM_YELLOW, CHARM_BLUE, CHARM_PINK, CHARM_GREEN };
                     bool dim = s_view->status != MUSE_OPTIONS_READY && i != s_view->selected;
-                    lv_obj_set_style_bg_color(button, lv_color_hex(dim ? CHARM_CARD : COLORS[i % 4]), 0);
-                    lv_obj_set_style_text_color(text, lv_color_hex(dim ? CHARM_DIM : CHARM_INK), 0);
+                    muse_theme_set_style_bg_color(button, lv_color_hex(dim ? CHARM_CARD : COLORS[i % 4]), 0);
+                    muse_theme_set_style_text_color(text, lv_color_hex(dim ? CHARM_DIM : CHARM_INK), 0);
                     lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_CENTER, 0);
                     lv_obj_set_style_radius(button, 32, 0);
                     lv_obj_set_style_min_height(button, 60, 0);

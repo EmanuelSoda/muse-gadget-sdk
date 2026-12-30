@@ -17,6 +17,7 @@
 /* Playing with the character, and looking after it (muse_charm.h). */
 
 #include "muse_charm.h"
+#include "muse_theme_lvgl.h"
 
 #if MUSE_HOME_UI && (MUSE_TYPE_ALL || CONFIG_MUSE_UI_CHARM)
 
@@ -50,7 +51,7 @@
 #define ASK_R       26
 #define COOKIE      0xd9a066
 #define COOKIE_CHIP 0x5b3a1e
-#define BUBBLE      0x26262e
+#define BUBBLE      CHARM_BUBBLE
 #define HINT_MS     3500
 #define NIGHT_OPA   135     /* the light, out for a nap */
 
@@ -123,7 +124,7 @@ static void draw_ring(lv_layer_t *layer, int cx, int cy, int r, int a0, int a1, 
     d.width = width;
     d.start_angle = a0;
     d.end_angle = a1;
-    d.color = lv_color_hex(color);
+    d.color = lv_color_hex(muse_charm_shade(color));
     d.rounded = 1;
     lv_draw_arc(layer, &d);
 }
@@ -132,7 +133,7 @@ static void draw_box(lv_layer_t *layer, int x0, int y0, int x1, int y1, uint32_t
 {
     lv_draw_rect_dsc_t d;
     lv_draw_rect_dsc_init(&d);
-    d.bg_color = lv_color_hex(color);
+    d.bg_color = lv_color_hex(muse_charm_shade(color));
     d.bg_opa = opa;
     d.radius = LV_RADIUS_CIRCLE;
     lv_area_t a = { x0, y0, x1, y1 };
@@ -163,7 +164,7 @@ static void on_draw(lv_event_t *e)
         }
     }
     if (s_grip) {   /* a tap up here, beside the character, brings the clock and the controls */
-        draw_box(layer, c.x1 + MID - 20, c.y1 + 34, c.x1 + MID + 20, c.y1 + 39, 0x5c5c68, LV_OPA_COVER);
+        draw_box(layer, c.x1 + MID - 20, c.y1 + 34, c.x1 + MID + 20, c.y1 + 39, CHARM_GRIP, LV_OPA_COVER);
     }
     if (s_asks) {
         muse_care_need_t low = muse_care_lowest(&s_care, NULL);
@@ -251,7 +252,7 @@ static void place_marks(charm_react_t react, uint32_t ms)
     case CHARM_PLAYING:
         if (!muse_charm_reaction_clip()) {   /* else it has its own toy */
             float swing = sinf(2 * (float)M_PI * t / 1.6f), end = t > 2.9f ? (3.2f - t) / 0.3f : 1;
-            mark(CHARM_SIGN_BALL, MID + 128 * swing, 300 - 96 * fabsf(cosf(2 * (float)M_PI * t / 1.6f)), 22, CHARM_BLUE, 0xffffff,
+            mark(CHARM_SIGN_BALL, MID + 128 * swing, 300 - 96 * fabsf(cosf(2 * (float)M_PI * t / 1.6f)), 22, CHARM_BLUE, 0xfefefe,   /* white in either look */
                  (int)(swing * 200) + 360, end);
         }
         break;
@@ -353,17 +354,27 @@ void muse_charm_play_build(lv_obj_t *home, int talk_deg, int speaker_deg, int ca
     s_hint = lv_label_create(home);
     lv_label_set_text(s_hint, "Tap here for more");
     lv_obj_set_style_text_font(s_hint, muse_type(PANEL)->conn, 0);
-    lv_obj_set_style_text_color(s_hint, lv_color_hex(CHARM_DIM), 0);
+    muse_theme_set_style_text_color(s_hint, lv_color_hex(CHARM_DIM), 0);
     lv_obj_align(s_hint, LV_ALIGN_TOP_MID, 0, 46);
     lv_obj_add_flag(s_hint, LV_OBJ_FLAG_HIDDEN);
+    s_button = button(home, 0, 20, CHARM_SIGN_HEART, CHARM_PINK, 4);
+    s_rim[0] = button(home, 0, 30, CHARM_SIGN_COOKIE, CHARM_YELLOW, 0);
+    s_rim[1] = button(home, 0, 30, CHARM_SIGN_BALL, CHARM_BLUE, 1);
+    s_rim[2] = button(home, 0, 20, CHARM_SIGN_MOON, CHARM_NIGHT, 2);
+    s_rim[3] = button(home, 0, 20, CHARM_SIGN_DONE, 0xd5d6de, 3);
+    muse_charm_play_place(talk_deg, speaker_deg, call_deg);
+}
+
+void muse_charm_play_place(int talk_deg, int speaker_deg, int call_deg)
+{
     /* Across from Call; and on its page a control in each one's place. */
     int care = ((180 - call_deg) % 360 + 360) % 360;
     s_feed_deg = cosf(talk_deg * (float)M_PI / 180) < 0 ? talk_deg : speaker_deg;   /* Feed at the left either way */
-    s_button = button(home, care, 20, CHARM_SIGN_HEART, CHARM_PINK, 4);
-    s_rim[0] = button(home, s_feed_deg, 30, CHARM_SIGN_COOKIE, CHARM_YELLOW, 0);
-    s_rim[1] = button(home, s_feed_deg == talk_deg ? speaker_deg : talk_deg, 30, CHARM_SIGN_BALL, CHARM_BLUE, 1);
-    s_rim[2] = button(home, call_deg, 20, CHARM_SIGN_MOON, CHARM_NIGHT, 2);
-    s_rim[3] = button(home, care, 20, CHARM_SIGN_DONE, 0xd5d6de, 3);
+    muse_charm_rim_move(s_button, care);
+    muse_charm_rim_move(s_rim[0], s_feed_deg);
+    muse_charm_rim_move(s_rim[1], s_feed_deg == talk_deg ? speaker_deg : talk_deg);
+    muse_charm_rim_move(s_rim[2], call_deg);
+    muse_charm_rim_move(s_rim[3], care);
 }
 
 static void wake(void)

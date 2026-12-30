@@ -15,6 +15,8 @@
  */
 
 #include "muse_charm.h"
+#include "muse_theme_lvgl.h"
+#include <time.h>
 #include "muse_letters.h"
 
 #if MUSE_HOME_UI && (MUSE_TYPE_ALL || CONFIG_MUSE_UI_CHARM)
@@ -78,6 +80,8 @@ int muse_charm_key_deg(int x, int y)
     /* The clock has the top: a turned screen can put a key there. */
     if (deg > 218 && deg < 322) {
         deg = deg < 270 ? 218 : 322;
+    } else if (deg > 40 && deg < 140) {   /* and the character the bottom */
+        deg = deg < 90 ? 40 : 140;
     }
     return deg;
 }
@@ -125,7 +129,7 @@ static void draw_band(lv_layer_t *layer, int cx, int cy, int a0, int a1, int out
     d.width = thick;
     d.start_angle = a0;
     d.end_angle = a1;
-    d.color = lv_color_hex(color);
+    d.color = lv_color_hex(muse_charm_shade(color));
     d.opa = opa;
     d.rounded = 1;
     lv_draw_arc(layer, &d);
@@ -157,11 +161,28 @@ void muse_charm_rim_point(int deg, int *x, int *y)
     *y = MID + py(RIM_R, (float)deg);
 }
 
+uint32_t muse_charm_shade(uint32_t color)
+{
+    switch (color) {
+    case 0:
+    case CHARM_DIM:
+    case CHARM_OFF:
+    case CHARM_CARD:
+    case CHARM_GRIP:
+    case CHARM_BUBBLE:
+        return muse_theme_color(color, false);
+    case CHARM_TEXT:
+        return muse_theme_color(color, true);
+    default:
+        return color;
+    }
+}
+
 static void draw_disc(lv_layer_t *layer, float cx, float cy, float r, uint32_t color, lv_opa_t opa)
 {
     lv_draw_rect_dsc_t d;
     lv_draw_rect_dsc_init(&d);
-    d.bg_color = lv_color_hex(color);
+    d.bg_color = lv_color_hex(muse_charm_shade(color));
     d.bg_opa = opa;
     d.radius = LV_RADIUS_CIRCLE;
     lv_area_t a = { (int)lroundf(cx - r), (int)lroundf(cy - r), (int)lroundf(cx + r), (int)lroundf(cy + r) };
@@ -172,7 +193,7 @@ static void draw_stroke(lv_layer_t *layer, float x0, float y0, float x1, float y
 {
     lv_draw_line_dsc_t d;
     lv_draw_line_dsc_init(&d);
-    d.color = lv_color_hex(color);
+    d.color = lv_color_hex(muse_charm_shade(color));
     d.opa = opa;
     d.width = width;
     d.round_start = d.round_end = 1;
@@ -192,7 +213,7 @@ void muse_charm_sign_draw(lv_layer_t *layer, charm_sign_t sign, int cx, int cy, 
         draw_disc(layer, cx + 0.46f * s, cy - 0.32f * s, 0.5f * s, color, opa);
         lv_draw_triangle_dsc_t t;
         lv_draw_triangle_dsc_init(&t);
-        t.color = lv_color_hex(color);
+        t.color = lv_color_hex(muse_charm_shade(color));
         t.opa = opa;
         t.p[0] = (lv_point_precise_t){ (lv_value_precise_t)lroundf(cx - 0.9f * s), (lv_value_precise_t)lroundf(cy - 0.08f * s) };
         t.p[1] = (lv_point_precise_t){ (lv_value_precise_t)lroundf(cx + 0.9f * s), (lv_value_precise_t)lroundf(cy - 0.08f * s) };
@@ -235,7 +256,7 @@ void muse_charm_sign_draw(lv_layer_t *layer, charm_sign_t sign, int cx, int cy, 
             d.width = line;
             d.start_angle = norm(turn + (k % 2 ? 0 : 180));
             d.end_angle = norm(turn + (k % 2 ? 180 : 360));
-            d.color = lv_color_hex(color);
+            d.color = lv_color_hex(muse_charm_shade(color));
             d.opa = opa;
             d.rounded = 1;
             lv_draw_arc(layer, &d);
@@ -296,17 +317,10 @@ static void on_rim(lv_event_t *e)
     }
 }
 
-lv_obj_t *muse_charm_rim(lv_obj_t *parent, int mid_deg, int span_deg, muse_icon_t icon, uint32_t color)
+static void rim_place(rim_t *r, int mid_deg, int span_deg)
 {
-    if (s_rim_n >= sizeof(s_rims) / sizeof(s_rims[0])) {
-        s_rim_n = 0;   /* the home built again: its old controls went with it */
-    }
-    rim_t *r = &s_rims[s_rim_n++];
     r->a0 = mid_deg - span_deg / 2;
     r->a1 = mid_deg + span_deg / 2;
-    r->color = color;
-    r->fill = 0;
-    r->sign = CHARM_SIGN_NONE;
     lv_area_t box = arc_box(r->a0, r->a1, RIM_R, RIM_R, RIM_THICK / 2 + 2);
     lv_area_t outer = arc_box(r->a0, r->a1, RIM_IN, RIM_OUT, 2);
     if (outer.x1 < box.x1) box.x1 = outer.x1;
@@ -315,18 +329,31 @@ lv_obj_t *muse_charm_rim(lv_obj_t *parent, int mid_deg, int span_deg, muse_icon_
     if (outer.y2 > box.y2) box.y2 = outer.y2;
     r->cx = MID - box.x1;
     r->cy = MID - box.y1;
-    r->obj = lv_obj_create(parent);
-    lv_obj_remove_style_all(r->obj);
     lv_obj_set_size(r->obj, lv_area_get_width(&box), lv_area_get_height(&box));
     lv_obj_set_pos(r->obj, box.x1, box.y1);
+    lv_obj_set_pos(r->icon, r->cx + px(RIM_R, (float)mid_deg) - RIM_ICON / 2,
+                   r->cy + py(RIM_R, (float)mid_deg) - RIM_ICON / 2);
+    lv_obj_invalidate(r->obj);
+}
+
+lv_obj_t *muse_charm_rim(lv_obj_t *parent, int mid_deg, int span_deg, muse_icon_t icon, uint32_t color)
+{
+    if (s_rim_n >= sizeof(s_rims) / sizeof(s_rims[0])) {
+        s_rim_n = 0;   /* the home built again: its old controls went with it */
+    }
+    rim_t *r = &s_rims[s_rim_n++];
+    r->color = color;
+    r->fill = 0;
+    r->sign = CHARM_SIGN_NONE;
+    r->obj = lv_obj_create(parent);
+    lv_obj_remove_style_all(r->obj);
     lv_obj_remove_flag(r->obj, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(r->obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_ADV_HITTEST | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(r->obj, on_rim, LV_EVENT_HIT_TEST, r);
     lv_obj_add_event_cb(r->obj, on_rim, LV_EVENT_DRAW_MAIN, r);
     r->icon = muse_icon_create(r->obj, icon, RIM_ICON, CHARM_INK);
     lv_obj_set_align(r->icon, LV_ALIGN_TOP_LEFT);
-    lv_obj_set_pos(r->icon, r->cx + px(RIM_R, (float)mid_deg) - RIM_ICON / 2,
-                   r->cy + py(RIM_R, (float)mid_deg) - RIM_ICON / 2);
+    rim_place(r, mid_deg, span_deg);
     return r->obj;
 }
 
@@ -336,6 +363,14 @@ static rim_t *rim_of(const lv_obj_t *obj)
         if (s_rims[i].obj == obj) return &s_rims[i];
     }
     return NULL;
+}
+
+void muse_charm_rim_move(lv_obj_t *rim, int mid_deg)
+{
+    rim_t *r = rim_of(rim);
+    if (r) {
+        rim_place(r, mid_deg, r->a1 - r->a0);
+    }
 }
 
 void muse_charm_rim_sign(lv_obj_t *rim, charm_sign_t sign)
@@ -426,14 +461,14 @@ static void on_turn_draw(lv_event_t *e)
     draw_band(layer, cx, cy, 360 + WAVE_A0, 360 + WAVE_A1, WAVE_OUT, WAVE_THICK, s_accent, LV_OPA_COVER);
     lv_draw_rect_dsc_t disc;
     lv_draw_rect_dsc_init(&disc);
-    disc.bg_color = lv_color_hex(s_accent);
+    disc.bg_color = lv_color_hex(muse_charm_shade(s_accent));
     disc.radius = LV_RADIUS_CIRCLE;
     int mx = cx + px(WAVE_R, MIC_A), my = cy + py(WAVE_R, MIC_A);
     lv_area_t round = { mx - MIC_R, my - MIC_R, mx + MIC_R, my + MIC_R };
     lv_draw_rect(layer, &disc, &round);
     lv_draw_line_dsc_t d;
     lv_draw_line_dsc_init(&d);
-    d.color = lv_color_hex(CHARM_TEXT);
+    d.color = lv_color_hex(CHARM_TEXT);   /* on the accent, in either look */
     d.width = 5;
     d.round_start = d.round_end = 1;
     for (int i = 0; i < BARS; i++) {
@@ -457,6 +492,7 @@ void muse_charm_turn_build(lv_obj_t *face)
     lv_obj_add_flag(s_turn, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(s_turn, on_turn_draw, LV_EVENT_DRAW_MAIN, NULL);
     s_mic = muse_icon_create(s_turn, MUSE_ICON_MIC, MIC_ICON, CHARM_TEXT);
+    lv_obj_set_style_image_recolor(s_mic, lv_color_hex(CHARM_TEXT), 0);   /* white in either look, as the bars */
     lv_obj_set_align(s_mic, LV_ALIGN_TOP_LEFT);
     int icon = lv_image_get_src(s_mic) ? muse_icon(MUSE_ICON_MIC, MIC_ICON)->header.w : MIC_ICON;
     lv_obj_set_pos(s_mic, MID + px(WAVE_R, MIC_A) - icon / 2, MID + py(WAVE_R, MIC_A) - icon / 2);
@@ -515,8 +551,8 @@ void muse_charm_turn_tick(muse_mode_t mode, float level, bool page_text, const c
         lv_obj_set_flag(s_mic, LV_OBJ_FLAG_HIDDEN, !listening);
         lv_obj_add_flag(s_pill, LV_OBJ_FLAG_HIDDEN);
         lv_color_t accent = lv_color_hex(s_accent);
-        lv_obj_set_style_bg_color(s_pill, lv_color_mix(accent, lv_color_black(), 80), 0);
-        lv_obj_set_style_text_color(s_pill_lbl, lv_color_mix(accent, lv_color_white(), 215), 0);
+        muse_theme_set_style_bg_color(s_pill, lv_color_mix(accent, lv_color_black(), 80), 0);
+        muse_theme_set_style_text_color(s_pill_lbl, lv_color_mix(accent, lv_color_white(), 215), 0);
         lv_obj_invalidate(s_turn);
     }
     if (mode == MUSE_MODE_IDLE) {
@@ -568,6 +604,7 @@ bool muse_charm_listening(void)
 #define CUT_NEAR   20   /* off the background by up to this (of 255 a channel, summed / 3) is background */
 #define SIDE_STEP  7    /* a soft gradient's most change from one row to the next: an RGB565 step in every channel */
 #define SCALE_MAX  1.25f
+#define INK_565    0x18e3   /* the character's own black: not the ground's */
 
 static inline void rgb(uint16_t v, int *r, int *g, int *b)
 {
@@ -674,21 +711,31 @@ static void spread_from_edge(uint8_t *m, int w, int h)
     }
 }
 
-/* The mean of the source pixels under a step x step square at (sx, sy), black past the picture. */
-static uint16_t sample(const uint16_t *src, int w, int h, float sx, float sy, float step)
+/* What the pictures' black is drawn as: black, or the light look's paper. */
+static uint16_t ground_now(void)
+{
+#if CONFIG_MUSE_UI_THEME
+    return muse_theme_rgb565(muse_theme_background());
+#else
+    return 0;
+#endif
+}
+
+/* The mean of the source pixels under a step x step square at (sx, sy): `empty` for its black, and past the picture. */
+static uint16_t sample(const uint16_t *src, int w, int h, float sx, float sy, float step, uint16_t empty)
 {
     int ax = (int)floorf(sx), bx = (int)ceilf(sx + step) - 1, ay = (int)floorf(sy), by = (int)ceilf(sy + step) - 1;
     int r = 0, g = 0, b = 0, n = 0;
     for (int j = ay; j <= by; j++) {
         for (int i = ax; i <= bx; i++, n++) {
-            if (i < 0 || j < 0 || i >= w || j >= h) continue;
-            uint16_t v = src[j * w + i];
+            uint16_t v = i < 0 || j < 0 || i >= w || j >= h ? 0 : src[j * w + i];
+            if (!v) v = empty;
             r += v >> 11;
             g += (v >> 5) & 63;
             b += v & 31;
         }
     }
-    return n ? (uint16_t)((r + n / 2) / n << 11 | (g + n / 2) / n << 5 | (b + n / 2) / n) : 0;
+    return n ? (uint16_t)((r + n / 2) / n << 11 | (g + n / 2) / n << 5 | (b + n / 2) / n) : empty;
 }
 
 static int s_face_high = PANEL - CHARM_FACE_TOP;   /* the still character's height, at rest */
@@ -742,9 +789,12 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
     }
     if (cut) {
         for (int i = 0; i < w * h; i++) {
-            if (mask[i] == 2) src[i] = 0;
+            src[i] = mask[i] == 2 ? 0 : CHARM_EMPTY(src[i]) ? INK_565 : src[i];
         }
     } else {
+        for (int i = 0; i < w * h; i++) {
+            if (CHARM_EMPTY(src[i])) src[i] = INK_565;
+        }
         x0 = y0 = 0;
         x1 = w - 1;
         y1 = h - 1;
@@ -770,7 +820,7 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
                 float ex = sx + step / 2 - w / 2.0f, ey = sy + step / 2 - h / 2.0f;
                 if (ex * ex + ey * ey > disc) continue;
             }
-            *o = sample(src, w, h, sx, sy, step);
+            *o = sample(src, w, h, sx, sy, step, 0);
         }
     }
 }
@@ -787,6 +837,7 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
 #define FADE_MS   240   /* one animation into the next */
 
 static uint16_t *s_live, *s_from;     /* drawn; what the fade started from */
+static uint16_t s_ground;              /* drawn for the pictures' black */
 static uint32_t s_live_at, s_fade_at;
 static bool s_fading;
 static float s_lean, s_tall;          /* eased towards the mode's */
@@ -834,10 +885,11 @@ uint16_t *muse_charm_live(const uint16_t *rest)
             return NULL;   /* the picture stays still */
         }
     }
-    memcpy(s_live, rest, PANEL * PANEL * sizeof(uint16_t));
+    s_ground = ground_now();
+    for (int i = 0; i < PANEL * PANEL; i++) s_live[i] = rest[i] ? rest[i] : s_ground;
     for (int y = 0; y < PANEL; y++) {   /* pose() leaves what's off the round panel */
         int dy = y - MID, chord = (int)sqrtf((float)(MID * MID - dy * dy));
-        for (int x = 0; x < MID - chord; x++) s_live[y * PANEL + x] = s_live[y * PANEL + PANEL - 1 - x] = 0;
+        for (int x = 0; x < MID - chord; x++) s_live[y * PANEL + x] = s_live[y * PANEL + PANEL - 1 - x] = s_ground;
     }
     s_drawn = (lv_area_t){ 0, 0, PANEL - 1, PANEL - 1 };
     s_live_key = -1;
@@ -851,6 +903,11 @@ static inline uint32_t mix(uint32_t a, uint32_t b, uint32_t w)
     return (a + ((b - a) * w >> 5)) & 0x07e0f81f;
 }
 static inline uint16_t pack(uint32_t v) { return (uint16_t)(v | v >> 16); }
+/* A picture's pixel, spread, its black as the ground. */
+static inline uint32_t on_ground(uint16_t v, uint32_t ground)
+{
+    return ground && CHARM_EMPTY(v) ? ground : spread(v);
+}
 
 #define PAGE_ROOM 215   /* what shows of it under a reply */
 
@@ -874,6 +931,7 @@ static lv_area_t pose(const uint16_t *src, int w, int h, float zoom, float aside
         if (s_drawn.x2 > all.x2) all.x2 = s_drawn.x2;
     }
     s_drawn = box;
+    const uint32_t ground = spread(s_ground);
     int32_t step = (int32_t)(65536 / kx), last = (int32_t)(w - 1) << 16;
     for (int y = all.y1; y < PANEL; y++) {
         uint16_t *out = s_live + y * PANEL;
@@ -888,12 +946,13 @@ static lv_area_t pose(const uint16_t *src, int w, int h, float zoom, float aside
         float up = (PANEL - 1 + s_drop - y) / high;
         int32_t sx = (int32_t)((w / 2.0f + (x1 - MID - aside - lean * up * up) / kx) * 65536);
         for (int x = x1; x <= x2; x++, sx += step) {
-            uint32_t v = 0;
+            uint32_t v = ground;
             if (!off && sx >= 0 && sx < last) {
                 int x0 = sx >> 16;
                 if (a[x0] | a[x0 + 1] | b[x0] | b[x0 + 1]) {
                     uint32_t fx = (uint32_t)(sx >> 11) & 31;
-                    v = mix(mix(spread(a[x0]), spread(a[x0 + 1]), fx), mix(spread(b[x0]), spread(b[x0 + 1]), fx), fy);
+                    v = mix(mix(on_ground(a[x0], ground), on_ground(a[x0 + 1], ground), fx),
+                            mix(on_ground(b[x0], ground), on_ground(b[x0 + 1], ground), fx), fy);
                 }
             }
             out[x] = pack(fade ? mix(v, spread(was[x]), fade) : v);
@@ -1060,7 +1119,7 @@ bool muse_charm_at(int x, int y)
     for (int dy = -NEAR; dy <= NEAR; dy += 4) {
         for (int dx = -NEAR; dx <= NEAR; dx += 4) {
             int px_x = x + dx, px_y = y + dy;
-            if (px_x >= 0 && px_y >= 0 && px_x < PANEL && px_y < PANEL) hit += s_live[px_y * PANEL + px_x] != 0;
+            if (px_x >= 0 && px_y >= 0 && px_x < PANEL && px_y < PANEL) hit += s_live[px_y * PANEL + px_x] != s_ground;
         }
     }
     return hit >= 12;
@@ -1218,6 +1277,7 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
 static uint16_t *s_thumb;
 static lv_image_dsc_t s_thumb_dsc;
 static bool s_thumb_ok;   /* it holds a picture */
+static uint16_t s_thumb_ground;
 static int s_thumb_n;
 static atomic_bool s_thumb_forget;
 
@@ -1231,7 +1291,7 @@ void muse_charm_thumb_forget(void)
 void muse_charm_thumb_sync(void)
 {
     if (atomic_exchange(&s_thumb_forget, false) && s_thumb_ok) {
-        memset(s_thumb, 0, THUMB * THUMB * sizeof(uint16_t));   /* not freed: an image may still point at it */
+        for (int i = 0; i < THUMB * THUMB; i++) s_thumb[i] = s_ground;   /* not freed: an image may still point at it */
         lv_image_cache_drop(&s_thumb_dsc);
         s_thumb_ok = false;
         s_thumb_n++;
@@ -1254,11 +1314,13 @@ void muse_charm_thumb_set(const uint16_t *face)
         s_thumb_dsc.data = (const uint8_t *)s_thumb;
     }
     const float step = (float)THUMB_CROP / THUMB, mid = THUMB / 2.0f;
+    s_thumb_ground = ground_now();
     for (int y = 0; y < THUMB; y++) {
         for (int x = 0; x < THUMB; x++) {
             float dx = x + 0.5f - mid, dy = y + 0.5f - mid;
-            s_thumb[y * THUMB + x] = dx * dx + dy * dy > mid * mid ? 0
-                : sample(face, PANEL, PANEL, (PANEL - THUMB_CROP) / 2.0f + x * step, CHARM_FACE_TOP - 12 + y * step, step);
+            s_thumb[y * THUMB + x] = dx * dx + dy * dy > mid * mid ? s_thumb_ground
+                : sample(face, PANEL, PANEL, (PANEL - THUMB_CROP) / 2.0f + x * step, CHARM_FACE_TOP - 12 + y * step, step,
+                         s_thumb_ground);
         }
     }
     lv_image_cache_drop(&s_thumb_dsc);
@@ -1278,14 +1340,14 @@ static void on_pick_draw(lv_event_t *e)
     if (builtin) {
         lv_draw_rect_dsc_t disc;
         lv_draw_rect_dsc_init(&disc);
-        disc.bg_color = lv_color_hex(0x1e1e26);
+        disc.bg_color = lv_color_hex(muse_charm_shade(CHARM_CARD));
         disc.radius = LV_RADIUS_CIRCLE;
         lv_draw_rect(layer, &disc, &c);
         /* In cells from the middle: eyes, the mouth's corners, the mouth. */
         static const int8_t CELLS[][4] = { { -3, -2, 1, 1 }, { 2, -2, 1, 1 }, { -4, 0, 1, 1 }, { 3, 0, 1, 1 }, { -3, 1, 6, 1 } };
         lv_draw_rect_dsc_t ink;
         lv_draw_rect_dsc_init(&ink);
-        ink.bg_color = lv_color_hex(picked ? CHARM_TEXT : CHARM_DIM);
+        ink.bg_color = lv_color_hex(muse_charm_shade(picked ? CHARM_TEXT : CHARM_DIM));
         int u = d / 13;
         for (size_t i = 0; i < sizeof(CELLS) / sizeof(CELLS[0]); i++) {
             int x = cx + CELLS[i][0] * u, y = cy + CELLS[i][1] * u;
@@ -1301,7 +1363,7 @@ static void on_pick_draw(lv_event_t *e)
     ring.width = picked ? 6 : 2;
     ring.start_angle = 0;
     ring.end_angle = 360;
-    ring.color = lv_color_hex(picked ? CHARM_YELLOW : CHARM_OFF);
+    ring.color = lv_color_hex(muse_charm_shade(picked ? CHARM_YELLOW : CHARM_OFF));
     lv_draw_arc(layer, &ring);
 }
 
@@ -1337,5 +1399,49 @@ void muse_charm_pick_set(lv_obj_t *pick, bool picked, int cx, int cy)
     }
     lv_obj_invalidate(pick);
 }
+
+/* ---- the light look ------------------------------------------------------ */
+
+void muse_charm_theme_changed(void)
+{
+    uint16_t ground = ground_now();
+    if (s_live && ground != s_ground) {
+        /* The tick draws the character again; here what it doesn't reach, the panel's corners. */
+        for (int i = 0; i < PANEL * PANEL; i++) s_live[i] = ground;
+        s_drawn = (lv_area_t){ 0, 0, PANEL - 1, PANEL - 1 };
+        s_fading = false;
+        s_live_key = -1;
+        s_live_at -= LIVE_MS;
+    }
+    s_ground = ground;
+    if (s_thumb && ground != s_thumb_ground) {   /* the picture it was made from may be gone */
+        for (int i = 0; i < THUMB * THUMB; i++) {
+            if (s_thumb[i] == s_thumb_ground) s_thumb[i] = ground;
+        }
+        s_thumb_ground = ground;
+        lv_image_cache_drop(&s_thumb_dsc);
+    }
+    if (s_turn) {
+        s_mode = MUSE_MODE_IDLE;   /* the next tick colors the layer again */
+    }
+    lv_obj_invalidate(lv_screen_active());
+}
+
+#if CONFIG_MUSE_UI_THEME
+void muse_charm_daylight(void)
+{
+    static uint32_t at;
+    uint32_t now = lv_tick_get();
+    if (at && now - at < 10000) {
+        return;
+    }
+    at = now | 1;
+    time_t t = time(NULL);
+    struct tm day;
+    localtime_r(&t, &day);
+    bool known = day.tm_year >= 124;   /* else not set yet: dark */
+    muse_theme_set_hint(true, known && day.tm_hour >= 7 && day.tm_hour < 19 ? CHARM_PAPER : 0);
+}
+#endif
 
 #endif

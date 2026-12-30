@@ -21,6 +21,10 @@
 void muse_theme_lvgl_init(void);
 bool muse_theme_lvgl_tick(void);
 uint32_t muse_theme_background(void);
+/* The light background, in place of white. */
+void muse_theme_set_paper(uint32_t rgb);
+/* What stands for one of the dark scheme's colors now, for drawing without styles: a shape's, or text's. */
+uint32_t muse_theme_color(uint32_t legacy,bool foreground);
 void muse_theme_set_style_bg_color(lv_obj_t *obj,lv_color_t color,lv_style_selector_t selector);
 void muse_theme_set_style_text_color(lv_obj_t *obj,lv_color_t color,lv_style_selector_t selector);
 void muse_theme_set_style_arc_color(lv_obj_t *obj,lv_color_t color,lv_style_selector_t selector);
@@ -32,6 +36,8 @@ void muse_theme_set_style_image_recolor(lv_obj_t *obj,lv_color_t color,lv_style_
 static inline void muse_theme_lvgl_init(void) {}
 static inline bool muse_theme_lvgl_tick(void) {return false;}
 static inline uint32_t muse_theme_background(void) {return 0;}
+static inline void muse_theme_set_paper(uint32_t rgb) {(void)rgb;}
+static inline uint32_t muse_theme_color(uint32_t legacy,bool foreground) {(void)foreground;return legacy;}
 #define muse_theme_set_style_bg_color lv_obj_set_style_bg_color
 #define muse_theme_set_style_text_color lv_obj_set_style_text_color
 #define muse_theme_set_style_arc_color lv_obj_set_style_arc_color

@@ -142,6 +142,27 @@ def main():
         near(at((50, 155)), BLUE, "the 1.75C's Speaker")
         near(at((233, 400)), FIGURE, "the 1.75C's character")
         near(render(folder, face + ALONE, "w175")((416, 155)), (0, 0, 0), "the 1.75C's Talk at rest")
+        # The light look: paper for black, behind the character too, and around a video's; the controls keep their colors.
+        paper, ink = (0xFB, 0xF3, 0xE4), (0x1D, 0x1A, 0x2B)
+        light = face + "look=light\nface=idle\n"
+        at = render(folder, light, "w175")
+        near(at((416, 155)), YELLOW, "Talk on paper")
+        for place in ((233, 12), (60, 400), (233, 166)):
+            near(at(place), paper, f"paper at {place}")
+        near(at((233, 400)), FIGURE, "the character on paper")
+        for turned in ("look=dark\nadvance=300\n", "look=auto\nclock=23:10\nadvance=11000\n"):   # and back
+            near(render(folder, light + "advance=300\n" + turned, "w175")((60, 400)), (0, 0, 0), "black again")
+        near(render(folder, light + "page=settings\nadvance=900\n", "w175")((233, 90)), WHITE, "a row on paper")
+        # Turned: the picture stays upright, and Talk goes where its key is now.
+        for tilt, talk, other in ((1, (381, 381), (50, 155)), (2, (85, 381), (416, 155)), (3, (50, 155), (416, 155))):
+            at = render(folder, face + "face=idle\n" + ALONE + f"tilt={tilt}\nadvance=600\ntap=233,30\nadvance=600\n", "w175")
+            near(at(talk), YELLOW, f"Talk, turned {tilt}")
+            assert at(other) != at(talk), f"Talk is in two places, turned {tilt}"
+            near(at((233, 300)), FIGURE, f"the character, turned {tilt}")
+        # A fixed angle: the picture lies on its side, and a tap lands where it is drawn.
+        at = render(folder, face + "face=idle\n" + ALONE + "orientation=1\nadvance=600\ntap=436,233\nadvance=600\n", "w175")
+        near(at((60, 233)), FIGURE, "the character's feet at the left")
+        near(at((311, 50)), YELLOW, "Talk, beside its key")
         # Two pictures, a second each: the character plays them, and works in its own.
         clip, work = folder / "clip.rgb565", folder / "work.rgb565"
         clip.write_bytes(b"\x00\xf8" * 10000 + b"\xe0\x07" * 10000)

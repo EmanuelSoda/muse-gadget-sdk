@@ -16,6 +16,7 @@
 
 #include "muse_charm.h"
 #include "muse_passcode_ui.h"
+#include "muse_theme_lvgl.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -150,7 +151,7 @@ static lv_obj_t *text_at(lv_obj_t *parent, const lv_font_t *f, uint32_t color, c
 {
     lv_obj_t *l = lv_label_create(parent);
     lv_obj_set_style_text_font(l, f, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    muse_theme_set_style_text_color(l, lv_color_hex(color), 0);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(l, t);
     lv_obj_align(l, LV_ALIGN_TOP_MID, (int)lround(x - s_g.cx), caps_top - muse_type_ink_top(f, 'H'));
@@ -245,7 +246,7 @@ static void set_prompt(const char *text, uint32_t color)
     int n = prompt_lines(text, bottom);
     if (n == 2 && !split2(s_f_prompt, text, two, sizeof(two))) n = 1;
     lv_label_set_text(s_prompt, n == 2 ? two : text);
-    lv_obj_set_style_text_color(s_prompt, lv_color_hex(color), 0);
+    muse_theme_set_style_text_color(s_prompt, lv_color_hex(color), 0);
     lv_obj_set_style_text_line_space(s_prompt, pitch - lv_font_get_line_height(s_f_prompt), 0);
     int first = bottom - s_prompt_caps - (n - 1) * pitch;
     lv_obj_align(s_prompt, LV_ALIGN_TOP_MID, 0, first - muse_type_ink_top(s_f_prompt, 'H'));
@@ -280,16 +281,16 @@ static void paint(void)
     for (int k = 0; k < 10; k++) {
         bool on = k == under || (k == s_linger && since(s_t_linger) < T_LINGER_MS);
         bool entered = s_st.down && (s_st.stroke_keys & (1u << k));
-        lv_obj_set_style_bg_color(s_keys[k], lv_color_hex(on ? COLOR_ACCENT : entered ? COLOR_FOCUS : COLOR_CARD), 0);
+        muse_theme_set_style_bg_color(s_keys[k], lv_color_hex(on ? COLOR_ACCENT : entered ? COLOR_FOCUS : COLOR_CARD), 0);
         lv_obj_set_style_border_width(s_keys[k], !on && entered ? ring_w : 0, 0);
-        lv_obj_set_style_text_color(s_key_lbl[k], lv_color_hex(on ? COLOR_KEY_TEXT_ON : COLOR_TEXT), 0);
+        muse_theme_set_style_text_color(s_key_lbl[k], lv_color_hex(on ? COLOR_KEY_TEXT_ON : COLOR_TEXT), 0);
     }
     for (int i = 0; i < MUSE_PASS_DIGITS; i++) {
         bool filled = s_red || i < s_n;
         uint32_t c = s_red ? COLOR_DANGER : COLOR_TEXT;
         lv_obj_set_style_bg_opa(s_dots[i], filled ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(c), 0);
-        lv_obj_set_style_border_color(s_dots[i], lv_color_hex(s_red ? COLOR_DANGER : COLOR_DIM), 0);
+        muse_theme_set_style_bg_color(s_dots[i], lv_color_hex(c), 0);
+        muse_theme_set_style_border_color(s_dots[i], lv_color_hex(s_red ? COLOR_DANGER : COLOR_DIM), 0);
         lv_obj_set_style_border_width(s_dots[i], filled ? 0 : s_g.dot_stroke, 0);
     }
     /* The ring hides delete while a finger is down (a swipe crosses the center). */
@@ -405,7 +406,7 @@ static lv_obj_t *new_screen(void)
     lv_obj_remove_style_all(p);
     lv_obj_set_size(p, s_g.w, s_g.h);
     lv_obj_set_pos(p, 0, 0);
-    lv_obj_set_style_bg_color(p, lv_color_black(), 0);
+    muse_theme_set_style_bg_color(p, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
     lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
@@ -447,8 +448,8 @@ static void build_keypad(void)
             lv_obj_set_pos(key, (int)lround(s_g.key_x[k] - w / 2.0), (int)lround(s_g.key_y[k] - h / 2.0));
         }
         lv_obj_set_style_bg_opa(key, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(key, lv_color_hex(COLOR_CARD), 0);
-        lv_obj_set_style_border_color(key, lv_color_hex(COLOR_ACCENT), 0);
+        muse_theme_set_style_bg_color(key, lv_color_hex(COLOR_CARD), 0);
+        muse_theme_set_style_border_color(key, lv_color_hex(COLOR_ACCENT), 0);
         lv_obj_set_style_border_width(key, 0, 0);
         s_keys[k] = key;
     }
@@ -457,7 +458,7 @@ static void build_keypad(void)
     lv_obj_set_pos(s_trail, 0, 0);
     int tw = (int)lround(0.16 * s_g.pitch);
     lv_obj_set_style_line_width(s_trail, tw < 4 ? 4 : tw, 0);
-    lv_obj_set_style_line_color(s_trail, lv_color_hex(COLOR_ACCENT), 0);
+    muse_theme_set_style_line_color(s_trail, lv_color_hex(COLOR_ACCENT), 0);
     lv_obj_set_style_line_opa(s_trail, TRAIL_OPA, 0);
     lv_obj_set_style_line_rounded(s_trail, true, 0);
     lv_obj_remove_flag(s_trail, LV_OBJ_FLAG_CLICKABLE);
@@ -466,7 +467,7 @@ static void build_keypad(void)
         char d[2] = { (char)('0' + k), 0 };
         lv_obj_t *l = lv_label_create(p);
         lv_obj_set_style_text_font(l, s_f_digit, 0);
-        lv_obj_set_style_text_color(l, lv_color_hex(COLOR_TEXT), 0);
+        muse_theme_set_style_text_color(l, lv_color_hex(COLOR_TEXT), 0);
         lv_label_set_text(l, d);
         int w = text_w(s_f_digit, d);
         lv_obj_set_pos(l, (int)lround(s_g.key_x[k] - w / 2.0),
@@ -809,7 +810,7 @@ static void open_forgot(void)
     int w = (int)(2 * fmin(muse_home_safe_half(G.list_top, inset()), muse_home_safe_half(G.list_top + 4 * pitch, inset())));
     lv_obj_t *body = lv_label_create(p);
     lv_obj_set_style_text_font(body, s_f_small, 0);
-    lv_obj_set_style_text_color(body, lv_color_hex(COLOR_DIM), 0);
+    muse_theme_set_style_text_color(body, lv_color_hex(COLOR_DIM), 0);
     lv_obj_set_style_text_align(body, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_line_space(body, pitch - lv_font_get_line_height(s_f_small), 0);
     lv_obj_set_width(body, w);
@@ -944,14 +945,14 @@ void muse_passcode_ui_build(void)
 
     s_toast = plain(lv_layer_top());
     lv_obj_set_size(s_toast, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_color(s_toast, lv_color_hex(COLOR_CARD), 0);
+    muse_theme_set_style_bg_color(s_toast, lv_color_hex(COLOR_CARD), 0);
     lv_obj_set_style_bg_opa(s_toast, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_toast, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_pad_hor(s_toast, s_prompt_caps, 0);
     lv_obj_set_style_pad_ver(s_toast, s_prompt_caps / 2, 0);
     lv_obj_t *tl = lv_label_create(s_toast);
     lv_obj_set_style_text_font(tl, s_f_prompt, 0);
-    lv_obj_set_style_text_color(tl, lv_color_hex(COLOR_TEXT), 0);
+    muse_theme_set_style_text_color(tl, lv_color_hex(COLOR_TEXT), 0);
     lv_label_set_text(tl, "");
     lv_obj_align(s_toast, LV_ALIGN_CENTER, 0, (int)lround(0.3 * s_g.s));
     lv_obj_add_flag(s_toast, LV_OBJ_FLAG_HIDDEN);

@@ -589,3 +589,22 @@ def test_the_charms_needs_are_kept_for_next_time(tmp_path, monkeypatch):
     asyncio.run(gadget.run_window())
     gadget.restore_care()
     assert window.told == [("care", "1 850 480 820 0 1 1798639200")]
+
+
+def test_the_look_and_the_orientation_are_kept_for_next_time(tmp_path, monkeypatch):
+    window = Screen(tmp_path)
+    gadget, _, _ = make(window, tmp_path, monkeypatch)
+    gadget.restore_choices()
+    assert not window.told   # none yet
+
+    async def events():
+        yield "look", "dark"
+        yield "look", "light"
+        yield "look", "purple"
+        yield "orientation", "2"
+        yield "orientation", "9"
+    window.events = events
+    monkeypatch.setattr(gadget, "stop", lambda: None)
+    asyncio.run(gadget.run_window())
+    gadget.restore_choices()
+    assert window.told == [("look", "light"), ("orientation", "2")]

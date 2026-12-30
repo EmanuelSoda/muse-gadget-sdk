@@ -42,5 +42,10 @@ CONFIG_MUSE_REALTIME_VOICE_MAX_S=1800
 CONFIG_MUSE_RESEND_NOTES=y
 CONFIG_MUSE_RESEND_NOTES_KB=1024
 
+# Settings > Appearance: dark, light, or light by day; and Settings > Display > Orientation: the picture stays upright
+# however the charm hangs, with Talk beside its key.
+CONFIG_MUSE_UI_THEME=y
+CONFIG_MUSE_SCREEN_ROTATION=y
+
 # Wi-Fi set up from a phone, with no app or cable (docs/wifi-portal.md).
 CONFIG_MUSE_WIFI_PORTAL=y

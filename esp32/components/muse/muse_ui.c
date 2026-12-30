@@ -704,8 +704,8 @@ static void set_pair_ok(pair_ok_t card)
         lv_obj_set_style_border_width(s_pair_code, 0, 0);
         lv_obj_set_style_radius(s_pair_code, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(s_pair_code, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_bg_color(s_pair_code, lv_color_hex(CHARM_GREEN), 0);
-        lv_obj_set_style_text_color(s_pair_code, lv_color_hex(on ? CHARM_INK : CHARM_BLUE), 0);
+        muse_theme_set_style_bg_color(s_pair_code, lv_color_hex(CHARM_GREEN), 0);
+        muse_theme_set_style_text_color(s_pair_code, lv_color_hex(on ? CHARM_INK : CHARM_BLUE), 0);
         lv_obj_set_style_text_letter_space(s_pair_code, on ? 0 : 6, 0);
         lv_obj_set_style_pad_hor(s_pair_code, on ? 28 : 0, 0);
         lv_obj_set_style_pad_ver(s_pair_code, on ? 10 : 0, 0);
@@ -3879,8 +3879,8 @@ static void build_overlays(void)
     lv_obj_set_style_pad_row(s_notify_card, s_small ? 6 : 14, 0);
     lv_obj_set_style_radius(s_notify_card, s_small ? 10 : 24, 0);
     lv_obj_set_style_bg_opa(s_notify_card, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_notify_card, lv_color_hex(CHARM_OR(CHARM_CARD, 0x1a1530)), 0);
-    lv_obj_set_style_border_color(s_notify_card, lv_color_hex(COLOR_ACCENT), 0);
+    muse_theme_set_style_bg_color(s_notify_card, lv_color_hex(CHARM_OR(CHARM_CARD, 0x1a1530)), 0);
+    muse_theme_set_style_border_color(s_notify_card, lv_color_hex(COLOR_ACCENT), 0);
     lv_obj_set_style_border_width(s_notify_card, 2, 0);
     if (muse_charm_on()) {
         lv_obj_set_style_border_width(s_notify_card, 0, 0);
@@ -4354,9 +4354,9 @@ static void update_chrome(float now)
         s_upd_bar = lv_bar_create(s_pair);
         lv_obj_set_size(s_upd_bar, lv_pct(80), s_small ? 6 : 10);
         lv_bar_set_range(s_upd_bar, 0, 100);
-        lv_obj_set_style_bg_color(s_upd_bar, lv_color_hex(COLOR_METER_OFF), LV_PART_MAIN);
+        muse_theme_set_style_bg_color(s_upd_bar, lv_color_hex(COLOR_METER_OFF), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(s_upd_bar, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(s_upd_bar, lv_color_hex(COLOR_CAPTION), LV_PART_INDICATOR);   /* neutral, never red */
+        muse_theme_set_style_bg_color(s_upd_bar, lv_color_hex(COLOR_CAPTION), LV_PART_INDICATOR);   /* neutral, never red */
         lv_obj_set_style_radius(s_upd_bar, LV_RADIUS_CIRCLE, 0);
         lv_obj_move_to_index(s_upd_bar, 2);   /* under the percent, above the hint */
     }
@@ -5339,10 +5339,12 @@ static void frame_tick_body(void)
     muse_avatar_theme_tick();
 #endif
 #if CONFIG_MUSE_UI_THEME
+    if (muse_charm_on()) muse_charm_daylight();
     if (muse_theme_lvgl_tick()) {
         muse_pixel_set_background(muse_theme_background());
         s_cells_valid = false;
         if (s_canvas) lv_obj_invalidate(s_canvas);
+        if (muse_charm_on()) muse_charm_theme_changed();
     }
 #endif
     run_posted();   /* a bench press that reads LVGL's objects (muse_ui_run_in_lvgl) */
@@ -5723,6 +5725,7 @@ static void orient_screen(void)
                                 muse_settings_orientation(), muse_board->round);
     if (next < 0 || (unsigned)next == muse_display_turn() || orient_held()) return;
     muse_display_set_turn(next);
+    if (s_home) muse_home_turned(next);
     orient_hint(s_mic_icon, &muse_board->talk_hint, next);
     orient_hint(s_aux_icon, &muse_board->aux_hint, next);
     lv_obj_update_layout(lv_screen_active());
@@ -5866,6 +5869,9 @@ esp_err_t muse_ui_start(void)
     muse_settings_set_text_size_default(s_small ? MUSE_TEXT_SMALL : MUSE_TEXT_LARGE);
 #else
     muse_settings_set_text_size_default(s_small ? MUSE_TEXT_SMALL : MUSE_TEXT_XLARGE);
+#endif
+#if CONFIG_MUSE_UI_THEME
+    if (muse_charm_on()) muse_theme_set_paper(CHARM_PAPER);
 #endif
     muse_theme_lvgl_init();
     muse_pixel_set_background(muse_theme_background());

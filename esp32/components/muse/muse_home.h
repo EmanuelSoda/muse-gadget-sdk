@@ -66,6 +66,8 @@ typedef struct {
 void muse_home_geom(int w, int h, bool round, int corner_px, muse_home_geom_t *g);
 
 /* Builds the home's chrome on the face tile (Muse itself is muse_ui.c's). */
+/* The picture turned on the glass (CONFIG_MUSE_SCREEN_ROTATION): the charm's controls go where their keys are now. */
+void muse_home_turned(unsigned turn);
 void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g);
 
 /* What the state line says when nothing else does: the link's state in

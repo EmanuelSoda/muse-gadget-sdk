@@ -334,7 +334,10 @@ target_sources(muse_simulator PRIVATE ${MUSE_CHARM_FONTS}
     "${MUSE_COMPONENT_DIR}/fonts/muse_font_latin_16.c"
     "${MUSE_COMPONENT_DIR}/fonts/muse_font_emoji_16.c")
 target_compile_definitions(muse_simulator PRIVATE
-    CONFIG_MUSE_CHARM_LETTERS=1 CONFIG_MUSE_LATIN_FONT=1 CONFIG_MUSE_EMOJI=1)
+    CONFIG_MUSE_CHARM_LETTERS=1 CONFIG_MUSE_LATIN_FONT=1 CONFIG_MUSE_EMOJI=1 CONFIG_MUSE_UI_THEME=1
+    CONFIG_MUSE_MOTION_GESTURES=1 CONFIG_MUSE_SCREEN_ROTATION=1)
+target_sources(muse_simulator PRIVATE src/sim_motion.c "${MUSE_COMPONENT_DIR}/muse_theme.c" "${MUSE_COMPONENT_DIR}/muse_theme_policy.c"
+    "${MUSE_COMPONENT_DIR}/muse_theme_lvgl.c")
 if(MUSE_SIM_EMOJI)
     target_compile_definitions(muse_simulator PRIVATE MUSE_SIM_EMOJI=1)
 endif()
@@ -361,6 +364,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
     # the regression can check the rendered label's font and geometry.
     get_target_property(caption_sources muse_simulator SOURCES)
     list(REMOVE_ITEM caption_sources src/main.c "${MUSE_COMPONENT_DIR}/muse_ui.c")
+    list(FILTER caption_sources EXCLUDE REGEX "sim_motion\\.c$|muse_theme(_policy|_lvgl)?\\.c$")
     add_executable(muse_caption_layout_test tests/caption_layout_harness.c ${caption_sources})
     get_target_property(caption_includes muse_simulator INCLUDE_DIRECTORIES)
     get_target_property(caption_libraries muse_simulator LINK_LIBRARIES)

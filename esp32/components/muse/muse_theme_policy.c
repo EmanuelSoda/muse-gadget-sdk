@@ -63,7 +63,12 @@ uint32_t muse_theme_map(const muse_theme_palette_t *p,uint32_t legacy,bool foreg
         {0x171321,0xf3f0f8,true},{0x211a32,0xe5deef,true},
         {0x80bfff,0x165b9c,false},{0x64d4ff,0x006d8d,false},
         {0xffd060,0x855400,false},{0x8b7845,0x73602c,false},
+        {0xb9bac6,0x5f5868,false},{0x1f1f25,0xffffff,true},   /* the charm home's */
+        {0x3a3a42,0xddd2c0,true},{0x5c5c68,0xb5a994,true},{0x26262e,0xffffff,true},
     };
+    /* The charm home's (muse_charm.h): its fills are the same on paper, where dark signs read on them. */
+    static const uint32_t charm[]={0xffc83d,0x5aaeff,0x35c77b,0xf0525a,0xe5532d,0xff86ad,0x9d86ff};
+    if(p->light && !foreground)for(unsigned i=0;i<sizeof(charm)/sizeof(charm[0]);i++)if(charm[i]==legacy)return legacy;
     uint32_t result=legacy;bool surface=false,found=false;
     for(unsigned i=0;i<sizeof(colors)/sizeof(colors[0]);i++)if(colors[i].dark==legacy) {
         if(p->light)result=colors[i].light;

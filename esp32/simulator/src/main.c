@@ -39,6 +39,7 @@
 #include "muse_board.h"
 #include "muse_call.h"
 #include "muse_charm.h"
+#include "muse_theme.h"
 #include "muse_home.h"
 #include "muse_link.h"
 #include "muse_mic_ring.h"
@@ -106,6 +107,9 @@ static void usage(FILE *out, const char *argv0)
             "                      firmware draws it; Settings > Watch face appears)\n"
             "  clip.idle|talk|work|wave=W H N MS FILE, or none (the charm home's animations: raw RGB565)\n"
             "  accent=RRGGBB      (the charm home's color)\n"
+            "  look=auto|dark|light (Settings > Appearance)\n"
+            "  tilt=0..3          (the 1.75C held turned that many quarters clockwise; in the window: R)\n"
+            "  orientation=0..4   (Settings > Display > Orientation; 4: Auto)\n"
             "  shake=1            (the gadget is shaken; in the window: K, or drag it to and fro)\n"
             "  care=1 FOOD FUN REST NAPPING KNOWN SECONDS   (the charm's needs, 0-1000: muse_care.h)\n"
             "  avatar_face.pick=avatar|pixel  avatar_face.size=large|small (that page's state)\n"
@@ -1046,6 +1050,23 @@ static bool apply_setting(const char *key, const char *value, bool real_time)
     if (!strncmp(key, "clip.", 5)) {
         return load_clip(key + 5, value);
     }
+    if (!strcmp(key, "tilt") && parse_long(value, 0, 3, &number)) {
+        return sim_motion_tilt((int)number);
+    }
+    if (!strcmp(key, "orientation") && parse_long(value, 0, 4, &number)) {
+        muse_settings_set_orientation((int)number);
+        return true;
+    }
+    if (!strcmp(key, "look")) {
+        static const char *const LOOKS[] = { "auto", "dark", "light" };
+        for (int i = 0; i < 3; i++) {
+            if (!strcmp(value, LOOKS[i])) {
+                muse_theme_request_mode((muse_theme_mode_t)i);
+                return true;
+            }
+        }
+        return false;
+    }
     if (!strcmp(key, "shake")) {
         muse_charm_shaken();
         return true;
@@ -1325,6 +1346,8 @@ static int event_watch(void *userdata, SDL_Event *event)
     } else if (down && key == SDLK_LEFTBRACKET) {
         s_progress = s_progress > 0.1f ? s_progress - 0.1f : 0.0f;
         muse_state_set_progress(s_progress);
+    } else if (down && key == SDLK_r) {
+        sim_motion_tilt((int)sim_motion_tilted() + 1);
     } else if (down && key == SDLK_k) {
         muse_charm_shaken();
     } else if (down && key == SDLK_s) {
@@ -1486,6 +1509,20 @@ static void bridge_tick(const char *dir)
     if (down != talking && (talking || (s_bridge_ready && !muse_call_active()))) {
         talking = down;
         bridge_talk(dir, down);
+    }
+    static int look = -1, orientation = -1;   /* kept by the other program, as the board keeps them itself */
+    if (look < 0) {
+        look = (int)muse_theme_mode();
+        orientation = muse_settings_orientation();
+    }
+    if ((int)muse_theme_mode() != look) {
+        static const char *const LOOKS[] = { "auto", "dark", "light" };
+        look = (int)muse_theme_mode();
+        printf("@look %s\n", LOOKS[look]);
+    }
+    if (muse_settings_orientation() != orientation) {
+        orientation = muse_settings_orientation();
+        printf("@orientation %d\n", orientation);
     }
     static bool calling;
     if (muse_call_active() != calling) {

@@ -256,6 +256,7 @@ static uint32_t tint_of(const char *name, uint32_t otherwise)
         { "Bluetooth", CHARM_BLUE },  { "Wi-Fi", CHARM_BLUE },     { "Muse", CHARM_PINK },
         { "Phone camera", CHARM_PINK }, { "About", CHARM_DIM },    { "Power off", CHARM_RED },
         { "Restart", CHARM_YELLOW },  { "Developer", CHARM_DIM },
+        { "Appearance", CHARM_NIGHT },
     };
     for (size_t i = 0; i < sizeof(TINTS) / sizeof(TINTS[0]); i++) {
         if (!strcmp(TINTS[i].name, name)) return TINTS[i].color;
@@ -899,8 +900,8 @@ static lv_obj_t *button(lv_obj_t *list, const char *text, uint32_t color, lv_eve
 {
     lv_obj_t *b = card(list, true);
     if (muse_charm_on() && color == s_tint) {   /* what the page is for: filled, as the home's controls */
-        lv_obj_set_style_bg_color(b, lv_color_hex(color), 0);
-        lv_obj_set_style_bg_color(b, lv_color_darken(lv_color_hex(color), LV_OPA_30), LV_STATE_PRESSED);
+        muse_theme_set_style_bg_color(b, lv_color_hex(color), 0);
+        muse_theme_set_style_bg_color(b, lv_color_darken(lv_color_hex(color), LV_OPA_30), LV_STATE_PRESSED);
         color = CHARM_INK;
     }
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -2355,7 +2356,7 @@ static void build_sound_page(lv_obj_t *tile)
         if (ink) {
             s_spk_mute = lv_image_create(row);
             lv_image_set_src(s_spk_mute, ink);
-            lv_obj_set_style_image_recolor(s_spk_mute, lv_color_hex(COLOR_TEXT), 0);
+            muse_theme_set_style_image_recolor(s_spk_mute, lv_color_hex(COLOR_TEXT), 0);
             lv_obj_set_style_image_recolor_opa(s_spk_mute, LV_OPA_COVER, 0);
         } else {
             s_spk_mute = label(row, &lv_font_montserrat_20, COLOR_TEXT, LV_SYMBOL_MUTE);
@@ -2531,7 +2532,7 @@ static void on_rotation_choice(lv_event_t *e)
     s_rot_popup = lv_obj_create(s_sleep);
     lv_obj_remove_style_all(s_rot_popup);
     lv_obj_set_size(s_rot_popup, lv_pct(100), lv_pct(100));
-    lv_obj_set_style_bg_color(s_rot_popup, lv_color_black(), 0);
+    muse_theme_set_style_bg_color(s_rot_popup, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_rot_popup, LV_OPA_70, 0);
     lv_obj_add_flag(s_rot_popup, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_rot_popup, LV_OBJ_FLAG_SCROLLABLE);
@@ -2630,10 +2631,12 @@ static void build_sleep_page(lv_obj_t *tile)
     s_sleep = page(tile, "Display", true, &list);
     s_sleep_shown = -1;
 #if CONFIG_MUSE_SCREEN_ROTATION
-    row(list, NULL, "Orientation", &s_angle_label, on_angle, NULL);
-    show_angle();
-    button(list, "Set upright", COLOR_ACCENT, on_upright, &s_upright_label);
-    note(list, "In Auto, hold the screen upright for one second, then tap Set upright.");
+    if (muse_board->motion_read) {
+        row(list, NULL, "Orientation", &s_angle_label, on_angle, NULL);
+        show_angle();
+        button(list, "Set upright", COLOR_ACCENT, on_upright, &s_upright_label);
+        note(list, "In Auto, hold the screen upright for one second, then tap Set upright.");
+    }
 #endif
     if (!muse_board->epaper) {
         s_bright_sl = slider(list, "Brightness", muse_settings_brightness_min(), 100, muse_settings_brightness(), &s_bright_val,
@@ -2671,11 +2674,13 @@ static void build_sleep_page(lv_obj_t *tile)
         tick_rotation();
     }
 #if CONFIG_MUSE_MOTION_GESTURES
-    switch_row(list, "Lift to wake", muse_settings_lift_wake(), on_lift_sw);
-    switch_row(list, "Face-down quiet", muse_settings_face_down_quiet(), on_face_quiet_sw);
-    note(list, "Lift to wake: lift and tilt the screen toward you. "
-               "Face-down quiet silences playback until you turn it back. "
-               "Motion controls use extra battery and cannot wake a powered-off device.");
+    if (muse_board->motion_read) {
+        switch_row(list, "Lift to wake", muse_settings_lift_wake(), on_lift_sw);
+        switch_row(list, "Face-down quiet", muse_settings_face_down_quiet(), on_face_quiet_sw);
+        note(list, "Lift to wake: lift and tilt the screen toward you. "
+                   "Face-down quiet silences playback until you turn it back. "
+                   "Motion controls use extra battery and cannot wake a powered-off device.");
+    }
 #endif
 }
 
@@ -2714,7 +2719,7 @@ static void tick_sleep(void)
     for (int i = 0; i < 2; i++) {
         set_text(s_chg_checks[i], i == chg ? LV_SYMBOL_OK : "");
         if (muse_board->epaper && chg != s_chg_shown) {
-            lv_obj_set_style_bg_color(s_chg_rows[i], lv_color_hex(i == chg ? COLOR_CARD_PRESSED : COLOR_CARD), 0);
+            muse_theme_set_style_bg_color(s_chg_rows[i], lv_color_hex(i == chg ? COLOR_CARD_PRESSED : COLOR_CARD), 0);
         }
     }
     s_chg_shown = chg;
@@ -2787,7 +2792,7 @@ static void tick_character(void)
         int x = picked ? big : small;
         muse_charm_pick_set(s_face_rows[i], picked, x, cy);
         lv_obj_t *l = i ? s_face_avatar_lbl : s_face_builtin_lbl;
-        lv_obj_set_style_text_color(l, lv_color_hex(picked ? CHARM_TEXT : CHARM_DIM), 0);
+        muse_theme_set_style_text_color(l, lv_color_hex(picked ? CHARM_TEXT : CHARM_DIM), 0);
         lv_obj_align(l, LV_ALIGN_CENTER, x - muse_board->width / 2, cy + (picked ? 124 : 86) - muse_board->height / 2);
     }
 }
@@ -2806,7 +2811,7 @@ static void build_face_page(lv_obj_t *tile)
     s_face_rows[1] = row(list, NULL, name, &s_face_checks[1], on_face_choice, (void *)(intptr_t)1);
     s_face_avatar_lbl = row_label(s_face_rows[1]);
     for (int i = 0; i < 2; i++) {
-        lv_obj_set_style_text_color(s_face_checks[i], lv_color_hex(COLOR_ACCENT), 0);
+        muse_theme_set_style_text_color(s_face_checks[i], lv_color_hex(COLOR_ACCENT), 0);
     }
     s_face_size = row(list, NULL, "Size", &s_face_size_val, on_face_size, NULL);
 }
@@ -2878,7 +2883,7 @@ static void tick_chat(void)
     char value[CHAT_TAG + sizeof(" " LV_SYMBOL_OK)];
     snprintf(value, sizeof(value), "%.*s%s", CHAT_TAG, side, sid[0] ? " " LV_SYMBOL_OK : "");
     set_text(s_chat_side, value);
-    lv_obj_set_style_text_color(s_chat_side, lv_color_hex(sid[0] ? COLOR_ACCENT : COLOR_DIM), 0);
+    muse_theme_set_style_text_color(s_chat_side, lv_color_hex(sid[0] ? COLOR_ACCENT : COLOR_DIM), 0);
     lv_obj_set_flag(s_chat_side_row, LV_OBJ_FLAG_HIDDEN, !side[0]);
 }
 
@@ -2931,7 +2936,7 @@ static void build_chat_page(lv_obj_t *tile)
     s_chatp = page(tile, "Chat", true, &list);
     row(list, NULL, "Main chat", &s_chat_main, on_chat_main, NULL);
     s_chat_side_row = row(list, NULL, "Side chat", &s_chat_side, on_chat_side, NULL);
-    lv_obj_set_style_text_color(s_chat_main, lv_color_hex(COLOR_ACCENT), 0);
+    muse_theme_set_style_text_color(s_chat_main, lv_color_hex(COLOR_ACCENT), 0);
     row(list, LV_SYMBOL_PLUS, "New side chat", NULL, on_chat_new, NULL);
     s_chat_note = note(list, CHAT_NOTE);
     tick_chat();
@@ -2944,7 +2949,7 @@ static void build_talk_page(lv_obj_t *tile)
     s_talk = page(tile, "Talk", true, &list);
     for (int i = 0; i < 3; i++) {
         row(list, NULL, TALK_NAMES[i], &s_talk_checks[i], on_talk_choice, (void *)(intptr_t)i);
-        lv_obj_set_style_text_color(s_talk_checks[i], lv_color_hex(COLOR_ACCENT), 0);
+        muse_theme_set_style_text_color(s_talk_checks[i], lv_color_hex(COLOR_ACCENT), 0);
     }
     char text[128];
     snprintf(text, sizeof(text), "Hold Muse on the screen, or the %s button, to talk.", muse_board->talk_button);
@@ -3054,8 +3059,8 @@ static void build_pass_page(lv_obj_t *tile)
     }
     s_pass_sw = lv_switch_create(c);
     lv_obj_set_size(s_pass_sw, 60, 32);
-    lv_obj_set_style_bg_color(s_pass_sw, lv_color_hex(CHARM_OR(CHARM_OFF, 0x3a3358)), LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_pass_sw, lv_color_hex(COLOR_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    muse_theme_set_style_bg_color(s_pass_sw, lv_color_hex(CHARM_OR(CHARM_OFF, 0x3a3358)), LV_PART_MAIN);
+    muse_theme_set_style_bg_color(s_pass_sw, lv_color_hex(COLOR_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
     lv_obj_add_state(s_pass_sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(s_pass_sw, on_pass_sw, LV_EVENT_VALUE_CHANGED, NULL);
     if (stacked_rows()) {
@@ -3102,7 +3107,7 @@ static void build_pass_lock_page(lv_obj_t *tile)
     static const char *const NAMES[] = { "Screen off", "After 5 min" };
     for (int i = 0; i < 2; i++) {
         s_pass_lock_rows[i] = row(list, NULL, NAMES[i], &s_pass_lock_checks[i], on_pass_lock_choice, (void *)(intptr_t)i);
-        lv_obj_set_style_text_color(s_pass_lock_checks[i], lv_color_hex(COLOR_ACCENT), 0);
+        muse_theme_set_style_text_color(s_pass_lock_checks[i], lv_color_hex(COLOR_ACCENT), 0);
     }
     tick_pass_lock();
 }
@@ -3482,8 +3487,8 @@ static lv_obj_t *step_button(lv_obj_t *parent, const char *sym, intptr_t d)
     lv_obj_set_size(b, s_row_h - 12, s_row_h - 12);
     lv_obj_set_style_radius(b, s_radius / 2 + 2, 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(CHARM_OR(CHARM_OFF, 0x3a3358)), 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(COLOR_CARD_PRESSED), LV_STATE_PRESSED);
+    muse_theme_set_style_bg_color(b, lv_color_hex(CHARM_OR(CHARM_OFF, 0x3a3358)), 0);
+    muse_theme_set_style_bg_color(b, lv_color_hex(COLOR_CARD_PRESSED), LV_STATE_PRESSED);
     lv_obj_t *l = label(b, s_font_label, COLOR_TEXT, sym);
     lv_obj_center(l);
     lv_obj_add_event_cb(b, on_vib_strength, LV_EVENT_CLICKED, (void *)d);
@@ -3543,7 +3548,7 @@ static void build_vib_page(lv_obj_t *tile)
         s_vib_pulse[i] = row(list, NULL, buf, &v, on_vib_pulse, (void *)(intptr_t)i);
         if (VIB_PULSES[i] < s_vib_caps.min_on_ms) {
             /* Shorter than the actuator renders: drawn dim, played lengthened. */
-            lv_obj_set_style_text_color(row_label(s_vib_pulse[i]), lv_color_hex(COLOR_DIM), 0);
+            muse_theme_set_style_text_color(row_label(s_vib_pulse[i]), lv_color_hex(COLOR_DIM), 0);
             lv_obj_set_style_max_width(v, s_list_w * 2 / 3, 0);
             snprintf(buf, sizeof(buf), "lengthened to %u ms", (unsigned)mght_pulse_played_ms(&s_vib_caps, VIB_PULSES[i]));
             set_text(v, buf);
@@ -3595,8 +3600,8 @@ static void tick_vib(void)
     lv_obj_t *ring = s_vib_preset[MGHT_PRESET_RING];
     /* Ringing: the card lit and outlined until the second tap, a key, Stop or 10 s. */
     if ((lv_obj_get_style_border_width(ring, 0) > 0) != ringing) {
-        lv_obj_set_style_bg_color(ring, lv_color_hex(ringing ? COLOR_CARD_PRESSED : COLOR_CARD), 0);
-        lv_obj_set_style_border_color(ring, lv_color_hex(COLOR_ACCENT), 0);
+        muse_theme_set_style_bg_color(ring, lv_color_hex(ringing ? COLOR_CARD_PRESSED : COLOR_CARD), 0);
+        muse_theme_set_style_border_color(ring, lv_color_hex(COLOR_ACCENT), 0);
         lv_obj_set_style_border_width(ring, ringing ? 2 : 0, 0);
     }
     char buf[24];
@@ -4044,6 +4049,7 @@ static void on_tests_img(lv_event_t *e)
 #if CONFIG_MUSE_UI_THEME
 static const char *appearance_name(void) {
     static const char *const names[]={"Automatic","Dark","Light"};
+    if(muse_charm_on() && muse_theme_mode()==MUSE_THEME_AUTO)return "Day and night";
     return names[muse_theme_mode()];
 }
 static void on_appearance(lv_event_t *e) {
@@ -4054,9 +4060,10 @@ static void tick_appearance(void) {
     set_text(s_appearance_status,muse_theme_save_error()?"Could not save appearance":"");
 }
 static void build_appearance(lv_obj_t *tile) {
-    lv_obj_t *list;s_appearance=page(tile,"APPEARANCE",true,&list);
+    lv_obj_t *list;s_appearance=page(tile,CHARM_OR("Appearance","APPEARANCE"),true,&list);
     row(list,NULL,"Theme",&s_appearance_mode,on_appearance,NULL);
-    note(list,"Automatic follows the content background when available.");
+    note(list,CHARM_OR("Day and night is light from 7 to 19, then dark.",
+                       "Automatic follows the content background when available."));
     s_appearance_status=note(list,"");tick_appearance();
 }
 static const page_t APPEARANCE={&s_appearance,build_appearance,NULL};
@@ -4876,7 +4883,7 @@ lv_obj_t *muse_settings_ui_card(lv_obj_t *parent, muse_icon_t icon, uint32_t ico
     lv_obj_t *c = icon_row_line(parent, icon, text, value_out, cb, user);   /* the passcode screens' card: one line */
     muse_icon_set(lv_obj_get_child(c, 0), icon, s_icon_px, CHARM_OR(CHARM_INK, icon_color));
     round_icon(lv_obj_get_child(c, 0), icon_color);
-    lv_obj_set_style_text_color(lv_obj_get_child(c, 1), lv_color_hex(text_color), 0);
+    muse_theme_set_style_text_color(lv_obj_get_child(c, 1), lv_color_hex(text_color), 0);
     return c;
 }
 
