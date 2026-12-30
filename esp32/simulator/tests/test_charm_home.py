@@ -152,6 +152,8 @@ def main():
         near(at((233, 400)), FIGURE, "the character on paper")
         for turned in ("look=dark\nadvance=300\n", "look=auto\nclock=23:10\nadvance=11000\n"):   # and back
             near(render(folder, light + "advance=300\n" + turned, "w175")((60, 400)), (0, 0, 0), "black again")
+        near(render(folder, face + "look=auto\nclock=10:24\nface=idle\nadvance=11000\n", "w175")((60, 400)), paper,
+             "light by day")
         near(render(folder, light + "page=settings\nadvance=900\n", "w175")((233, 90)), WHITE, "a row on paper")
         # Turned: the picture stays upright, and Talk goes where its key is now.
         for tilt, talk, other in ((1, (381, 381), (50, 155)), (2, (85, 381), (416, 155)), (3, (50, 155), (416, 155))):

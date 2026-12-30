@@ -16,6 +16,7 @@
 
 #include "muse_charm.h"
 #include "muse_theme_lvgl.h"
+#include "muse_clock.h"
 #include <time.h>
 #include "muse_letters.h"
 
@@ -1436,11 +1437,8 @@ void muse_charm_daylight(void)
         return;
     }
     at = now | 1;
-    time_t t = time(NULL);
-    struct tm day;
-    localtime_r(&t, &day);
-    bool known = day.tm_year >= 124;   /* else not set yet: dark */
-    muse_theme_set_hint(true, known && day.tm_hour >= 7 && day.tm_hour < 19 ? CHARM_PAPER : 0);
+    struct tm day;   /* the phone's time zone; not set yet: dark */
+    muse_theme_set_hint(true, muse_clock_local(&day) && day.tm_hour >= 7 && day.tm_hour < 19 ? CHARM_PAPER : 0);
 }
 #endif
 
