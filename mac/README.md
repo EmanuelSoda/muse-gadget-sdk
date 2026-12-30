@@ -62,6 +62,7 @@ microphone.
 | Click the character | A pat; on its body, a tickle; six quick ones make it dizzy |
 | Press K, or shake the window by its title bar | Shaking the charm |
 | Click the top of the screen | The clock, Talk, Speaker and Call, for a few seconds |
+| Click the clock or the gear there, or drag Home to the left | Settings; drag right to go back |
 | Click the pink heart there | Looking after it: Feed, Play and Nap, around its three needs |
 | Hold the green Call button | A live call; End call finishes it |
 | Type in the terminal | Sending a message as text |

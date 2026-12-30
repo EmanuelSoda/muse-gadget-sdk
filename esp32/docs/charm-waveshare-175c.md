@@ -3,6 +3,7 @@
 The charm home (`esp32/components/muse/muse_charm.h`) on Waveshare's round 1.75C, SKU 33691 with a battery or 33692
 without: your own Muse's character fills the screen, moving, and a tap at the top brings the clock, Talk, Speaker and Call.
 It answers a tap on it and a shake, and the pink heart beside the controls opens its care page: Feed, Play and Nap.
+A tap on the clock or the gear beside the date opens Settings, and so does a swipe to the left; a swipe to the right goes back.
 
 > [!WARNING]
 > **Not yet run on a real board.** The firmware builds and the screens are tested in the simulator at the board's

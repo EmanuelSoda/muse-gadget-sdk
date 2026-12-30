@@ -157,6 +157,15 @@ def main():
         near(at((85, 201)), BLUE, "Sound's button")
         near(at((233, 90)), (0x1F, 0x1F, 0x25), "a row")
         near(render(folder, face + "options=Pizza|Salad\nadvance=900\n")((130, 154)), YELLOW, "an answer")
+        near(render(folder, "tap=233,60\nadvance=900\ntap=233,145\nadvance=900\n")((85, 120)), GREEN,
+             "Settings by the date, over the built-in character")
+        # The clock opens Settings, and so does a drag to the left; a drag to the right goes back Home.
+        up, left, right = "tap=233,60\nadvance=900\n", "stroke=400,300;300,300;200,300;60,300;up\nadvance=1200\n", \
+            "stroke=60,300;160,300;260,300;400,300;up\nadvance=1200\n"
+        for what, way in (("the clock", up + "tap=233,100\nadvance=900\n"), ("the gear", up + "tap=300,136\nadvance=900\n"),
+                          ("a drag", left)):
+            near(render(folder, face + way)((85, 120)), GREEN, f"Settings by {what}")
+            near(render(folder, face + way + right)((233, 400)), FIGURE, f"back from Settings by {what}")
         # No meter on these: the ring says the mic is on.
         for what, scenario in (("locked", "passcode=1234\npasslock=true\nadvance=900\nface=listening\nring=true\n"),
                                ("idle", "ring=true\n"),
