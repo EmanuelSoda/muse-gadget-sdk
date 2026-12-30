@@ -17,7 +17,7 @@ limitations under the License.
 # A charm for your own Muse
 
 <p align="center">
-  <img src=".github/images/charm/charm.webp" width="320" alt="The charm: its character alone, then the clock and controls after a tap, listening, working and answering">
+  <img src=".github/images/charm/charm.webp" width="320" alt="The charm: a pat, the clock and controls, a cookie, then listening, working and answering">
 </p>
 
 A round charm that shows your Muse's character, listens while you hold it, and
@@ -32,7 +32,7 @@ a window on your Mac.
 > account or key is in this repository.
 
 <p align="center">
-  <img src=".github/images/charm/screens.png" width="900" alt="Five screens: home, after a tap, listening, answering, in a call">
+  <img src=".github/images/charm/screens.png" width="900" alt="Six screens: home, after a tap at the top, taking care, listening, answering, in a call">
 </p>
 
 <p align="center"><sub>
