@@ -103,6 +103,7 @@ class Muse(FakeVm):
     def __init__(self, ws, answer="Hello there. The sky is clear."):
         super().__init__(ws)
         self.answer, self.asked, self.paths, self.registered = answer, [], [], None
+        self.events, self.chat = None, None   # what it sends for a question, if not one answer; and where
         self.files = {}   # what was sent whole, by path
         self.disk, self.uploads = {}, 0   # the Muse's own files
         self.made = {"picture": 1000, "idle": 1100, "call": 1100}   # when each was made; its ETag too
@@ -170,13 +171,13 @@ class Muse(FakeVm):
             elif path.startswith("/api/gadget/avatar"):
                 await self.send_file(frame, "picture", picture)
             elif path == "/chat/subscribe":
-                chat = frame.stream_id
+                chat = self.chat = frame.stream_id
                 await self.reply(chat, end=False)
             elif path == "/chat/stream":
                 self.asked.append(json.loads(bytes(body)))
                 await self.reply(frame.stream_id, json.dumps(
                     {"ok": True, "message_id": "u1", "session_id": "main"}).encode())
-                for event in answer(self.answer):
+                for event in self.events or answer(self.answer):
                     await self.send_frame(ServiceFrame.body_chunk(chat, BodyChunk(
                         data=json.dumps(event).encode() + b"\n")))
             elif "/voice/tts-stream" in path:
@@ -253,6 +254,35 @@ def test_a_question_is_answered_with_the_muses_picture_voice_and_words(tmp_path,
         await served
         vm.cancel()
         assert ("ready", False) in window.told
+    asyncio.run(asyncio.wait_for(scenario(), 40))
+
+
+def test_a_long_job_says_its_first_word_and_is_waited_for(tmp_path, monkeypatch):
+    """Muse says it's making an app, then works for longer than the first word takes: both messages are shown."""
+    monkeypatch.setattr(charm, "STILL_AT_IT_S", 1.5)
+
+    async def scenario():
+        window = Screen(tmp_path)
+        gadget, session, muse = make(window, tmp_path, monkeypatch)
+        gadget._sound = False
+        first, ready = answer("On it."), answer("It's on the screen.")
+        muse.events = [e for e in first if e["event"] != "task.status" and
+                       e["payload"].get("activity_code") != "idle"]
+        muse.events.append(first[1])   # still thinking
+        vm = asyncio.ensure_future(muse.serve())
+        served = asyncio.ensure_future(gadget.serve(session, {}, asyncio.Event()))
+        await asyncio.wait_for(session.wait_registered(20), 20)
+        gadget.ask(lambda s: s.send_chat("a water counter", device="mcu-wearable"))
+        await until(lambda: ("caption", "Still working on it") in window.told)
+        assert ("caption", "On it.") in window.told and window.told[-1] != ("face", "idle")
+        for event in json.loads(json.dumps(ready).replace('"r1"', '"r2"')):
+            await muse.send_frame(ServiceFrame.body_chunk(muse.chat, BodyChunk(data=json.dumps(event).encode() + b"\n")))
+        await until(lambda: window.told[-1] == ("face", "idle"))
+        captions = [v for k, v in window.told if k == "caption" and v]
+        assert captions == ["On it.", "Still working on it", "It's on the screen."]
+        for task in (served, vm):
+            task.cancel()
+        await asyncio.gather(served, vm, return_exceptions=True)
     asyncio.run(asyncio.wait_for(scenario(), 40))
 
 

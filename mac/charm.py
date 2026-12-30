@@ -77,7 +77,9 @@ service.BACKOFF_MAX_S = 10.0   # someone is looking at the window: not a minute 
 
 TOKEN_PAGE = "https://gadgets.muse.ai/settings/sdk-tokens"
 PANEL = 466
-ANSWER_WAIT_S = 180
+ANSWER_WAIT_S = 1200     # Muse may be writing an app: its first takes many minutes
+STILL_AT_IT_S = 60       # then the screen says that Muse is still working
+REPLY_SETTLED_S = 1.0    # a finished message is said after this, while Muse works on
 PAGE_CHARS = 48          # what the reply page shows at once
 CALL_IDLE_S = 60         # a call nobody speaks in ends
 CALL_MAX_S = 30 * 60
@@ -855,9 +857,12 @@ class Charm(Service):
 
     async def _answer(self, session, send) -> None:
         self.window.set(caption="", face="thinking")
+        turn = MuseTurn()
+        waiting = asyncio.ensure_future(
+            send_and_wait(session, lambda: send(session), None, ANSWER_WAIT_S, turn=turn))
         try:
-            turn = MuseTurn()
-            result = await send_and_wait(session, lambda: send(session), None, ANSWER_WAIT_S, turn=turn)
+            said = await self._say_meanwhile(session, turn, waiting)
+            result = await waiting
             text = result.get("reply")
             if not text:
                 why = result.get("error") or result.get("detail") or "it finished without words"
@@ -866,17 +871,39 @@ class Charm(Service):
                 self.window.set(caption="I didn't get an answer. Try again.")
                 await asyncio.sleep(3)
                 return
-            print(f"Muse: {text}", flush=True)
-            log.info("talk: answered")
-            replies = [r for r in turn.replies.values() if r.text.strip()]
-            for reply in replies:
+            log.info("talk: %s", "answered in part" if result.get("partial") else "answered")
+            for reply in [r for r in turn.replies.values() if r.text.strip() and r.message_id not in said]:
+                print(f"Muse: {reply.text}", flush=True)
                 await self._say(session, reply)
         except Exception as exc:  # noqa: BLE001 - one turn failing leaves the window usable
             print(f"That turn failed: {type(exc).__name__}: {exc}")
             log.info("talk: failed: %s", type(exc).__name__)
         finally:
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
             if self._turn is None or self._turn is asyncio.current_task():   # else the next turn's own
                 self.window.set(level=0, caption="", face="idle")
+
+    async def _say_meanwhile(self, session, turn: MuseTurn, waiting: asyncio.Future) -> set[str]:
+        """Says each message Muse finishes while it works on, as "I'm making it" before an app; returns their ids."""
+        said, done_at, started, told = set(), {}, time.monotonic(), False
+        while not waiting.done():
+            await asyncio.wait({waiting}, timeout=0.2)
+            now = time.monotonic()
+            for reply in list(turn.replies.values()):
+                if waiting.done() or not reply.done or not reply.text.strip() or reply.message_id in said:
+                    continue
+                if now - done_at.setdefault(reply.message_id, now) >= REPLY_SETTLED_S:
+                    said.add(reply.message_id)
+                    log.info("talk: a first word, Muse works on")
+                    print(f"Muse: {reply.text}", flush=True)
+                    await self._say(session, reply)
+                    self.window.set(level=0, caption="", face="thinking")
+                    started, told = time.monotonic(), False
+            if not told and not waiting.done() and time.monotonic() - started >= STILL_AT_IT_S:
+                told = True
+                self.window.set(caption="Still working on it")
+        return said
 
     def _call_button(self, on: bool) -> None:
         running = self._call_task is not None and not self._call_task.done()
@@ -1029,12 +1056,18 @@ class WindowCommands:
     def run(self, name, params, timeout_ms=None) -> dict:
         """On a worker thread."""
         if name not in self.offered:
+            log.info("command: one that isn't offered now")
             return {"ok": False, "error": "this device has no such command"}
         asked = asyncio.run_coroutine_threadsafe(self.ask(name, params), self.loop)
         try:
-            return asked.result((self.offered[name].get("timeout_ms") or 60000) / 1000 + COMMAND_MARGIN_S)
+            result = asked.result((self.offered[name].get("timeout_ms") or 60000) / 1000 + COMMAND_MARGIN_S)
+            error = result.get("error")
+            log.info("command: %s: %s", name, "ok" if result.get("ok") else
+                     (error.get("code") if isinstance(error, dict) else None) or "failed")
+            return result
         except concurrent.futures.TimeoutError:
             asked.cancel()
+            log.info("command: %s: the window didn't answer", name)
             return {"ok": False, "error": "the charm's window didn't answer"}
 
     async def ask(self, name: str, params) -> dict:
@@ -1056,6 +1089,7 @@ class WindowCommands:
         offered = json.loads(line)
         changed, self.offered = self.ready.is_set() and offered != self.offered, offered
         self.ready.set()
+        log.info("commands offered: %s", "cards and apps" if "app.run" in offered else "cards")
         if changed and self.changed:
             self.changed()   # Muse hears of them as the gadget connects
 
