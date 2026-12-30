@@ -440,3 +440,39 @@ def test_the_real_window_records_a_held_talk(tmp_path):
         await window.close()
         await listener
     asyncio.run(asyncio.wait_for(scenario(), 40))
+
+
+def test_the_last_look_shows_before_the_muse_answers(tmp_path, monkeypatch):
+    async def scenario():
+        window = Screen(tmp_path)
+        gadget, session, muse = make(window, tmp_path, monkeypatch)
+        assert not await gadget.restore()   # none yet
+        stop, vm = asyncio.Event(), asyncio.ensure_future(muse.serve())
+        served = asyncio.ensure_future(gadget.serve(session, {}, stop))
+        await until(lambda: any(k == "clip.talk" for k, _ in window.told))
+        stop.set()
+        await served
+        vm.cancel()
+
+        # Opened again, with the Muse asleep.
+        (tmp_path / "again").mkdir()
+        window = Screen(tmp_path / "again")
+        gadget, session, muse = make(window, tmp_path, monkeypatch)
+        assert await gadget.restore()
+        await gadget.restore_clips()
+        told = [k for k, _ in window.told]
+        assert "avatar_face" in told and "accent" in told and "clip.idle" in told and "clip.talk" in told
+        # Then it answers: nothing has changed, so nothing is read again.
+        window.told.clear()
+        stop, vm = asyncio.Event(), asyncio.ensure_future(muse.serve())
+        served = asyncio.ensure_future(gadget.serve(session, {}, stop))
+        await until(lambda: muse.paths.count((ServiceType.SERVICE_GADGET, "/api/gadget/identity")) >= 1)
+        await asyncio.sleep(0.5)
+        assert not muse.files
+        assert not [k for k, _ in window.told if "clip" in k or "avatar" in k]
+        stop.set()
+        await served
+        vm.cancel()
+        charm.Kept().forget()
+        assert not await gadget.restore()
+    asyncio.run(asyncio.wait_for(scenario(), 40))

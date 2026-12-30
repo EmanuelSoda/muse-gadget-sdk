@@ -74,8 +74,9 @@ here.
 
 The pairing and the token are kept in `~/Library/Application Support/Muse Charm`,
 readable only by you, never in this folder. `mac/run.sh --forget` removes them;
-remove the device in the Muse app too. Your character's picture and videos come
-from your account each time, and are deleted when the window closes. A log of
+remove the device in the Muse app too. Your character's last
+picture and videos stay in that folder too, so the charm opens with them even
+while your Muse is asleep; `--forget` deletes them. A log of
 the connection's steps, without the token or anything said, is in
 `~/Library/Logs/Muse Charm.log`.
 
