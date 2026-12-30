@@ -315,7 +315,8 @@ def look_at_face(b, seconds=120):
     while time.monotonic() < deadline:
         b.drain(2)
         state = face_state(b)
-        if int(state['runs']) > before and state['worker'] == 'none':
+        # next=-1s: no look still owed. A failed one is tried again, and the picture may be an old one until then.
+        if int(state['runs']) > before and state['worker'] == 'none' and state['next'] == '-1s':
             if state['src'] != 'avatar':
                 raise RuntimeError("The board doesn't have the account's picture yet: " + state['last'])
             return

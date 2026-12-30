@@ -542,7 +542,7 @@ bool muse_avatar_motion_install_chunk(size_t off,const uint8_t *data,size_t size
 /* A new pack or none: the frame kept from the old one can't be shown again,
  * so it goes now rather than holding room the new pack's clips need. */
 static void new_epoch(void) {
-    portENTER_CRITICAL(&s_guard);s_epoch++;frame_t *old=s_frame;s_frame=NULL;portEXIT_CRITICAL(&s_guard);
+    portENTER_CRITICAL(&s_guard);s_epoch++;atomic_store(&s_once,-1);frame_t *old=s_frame;s_frame=NULL;portEXIT_CRITICAL(&s_guard);
     if(old)release_frame(&old->view);
 }
 bool muse_avatar_motion_install_commit(void) {

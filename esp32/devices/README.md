@@ -1201,6 +1201,7 @@ board's overlays, in order:
 | Seeed reSpeaker XVF3800 (experimental) | `esp32s3` | [`devices/sdkconfig.seeed-respeaker-xvf3800`](sdkconfig.seeed-respeaker-xvf3800) | `tools/board.sh seeed-respeaker-xvf3800 build` |
 | Waveshare S3 1.75C | `esp32s3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-waveshare-s3-175c`](sdkconfig.muse-waveshare-s3-175c) | by hand |
 | Waveshare S3 1.75C, Muse Gadget (W175) | `esp32s3` | the 1.75C's, then [`devices/sdkconfig.muse-waveshare-s3-175c-gadget`](sdkconfig.muse-waveshare-s3-175c-gadget) | `tools/muse/board.sh build s3-gadget` |
+| Waveshare S3 1.75C, charm home ([guide](../docs/charm-waveshare-175c.md)) | `esp32s3` | the Muse Gadget's, then [`devices/sdkconfig.muse-waveshare-s3-175c-charm`](sdkconfig.muse-waveshare-s3-175c-charm) | `MUSE_CHARM=1 tools/muse/board.sh build s3-gadget` |
 | Waveshare S3 1.75 | `esp32s3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-waveshare-s3-175`](sdkconfig.muse-waveshare-s3-175) | by hand |
 | Waveshare S3 1.85B | `esp32s3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-waveshare-s3-185b`](sdkconfig.muse-waveshare-s3-185b) | `tools/muse/board.sh build 185b` |
 | Waveshare S3 1.85C | `esp32s3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-waveshare-s3-185c`](sdkconfig.muse-waveshare-s3-185c) | `tools/muse/board.sh build 185c` |

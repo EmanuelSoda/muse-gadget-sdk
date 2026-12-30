@@ -46,6 +46,10 @@ git clone https://github.com/EmanuelSoda/muse-gadget-sdk.git
 muse-gadget-sdk/mac/run.sh --demo
 ```
 
+**On a real round screen:** there's firmware for the
+[Waveshare ESP32-S3-Touch-AMOLED-1.75C](esp32/docs/charm-waveshare-175c.md). It
+builds and is tested in the simulator, but no one has run it on the board yet.
+
 This is a community fork of [Meta's Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk),
 not a Meta product. Everything below is the SDK's own guide.
 

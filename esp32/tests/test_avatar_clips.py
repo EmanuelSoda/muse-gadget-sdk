@@ -322,6 +322,31 @@ int main(int argc,char **argv) {
             self.assertEqual((tried,out.stat().st_size),([20,23,26],500))
             with self.assertRaises(ValueError):clips.convert_to_fit(tmp,out,['idle'],240,12,'ffmpeg',100)
 
+    def test_charm_waits_for_the_look_and_for_playback(self):
+        class Board:
+            """Answers face? and avatar.motion from lists, the last answer again once they run out."""
+            def __init__(self,faces=(),motions=()):self.faces=list(faces);self.motions=list(motions);self.sent=[];self.line=None
+            def write(self,data):pass
+            def drain(self,secs=0.3):pass
+            def write_line(self,line):
+                self.sent.append(line)
+                answers=self.faces if line=='face?' else self.motions if line=='avatar.motion' else None
+                if answers:self.line=answers.pop(0) if len(answers)>1 else answers[0]
+            def read_line(self,end):
+                line,self.line=self.line,None;return line
+        def face(runs,worker,src,next='-1s'):
+            return f'@face pick=avatar size=large src={src} next={next} worker={worker} runs={runs} stack=1/2 last=200 from the VM'
+        b=Board([face(3,'none','avatar'),face(3,'running','avatar'),face(4,'none','avatar','30s'),face(5,'none','avatar')])
+        clips.look_at_face(b)
+        self.assertEqual((b.sent.count('face.check'),b.sent.count('face?')),(1,4))
+        with self.assertRaisesRegex(RuntimeError,'200 from the VM'):
+            clips.look_at_face(Board([face(3,'none','-'),face(4,'none','-')]))
+        def motion(frames):
+            return '@avatar_motion '+json.dumps({'frames':frames,'decode_us':1,'psram_free':2,'sram_free':3})
+        clips.wait_playing(Board(motions=[motion(5),motion(5),motion(6)]))
+        with self.assertRaisesRegex(RuntimeError,'2 bytes of PSRAM'):
+            clips.wait_playing(Board(motions=[motion(5)]),seconds=0.05)
+
     def test_converter_rejects_invalid_bounds(self):
         for edge,fps in ((241,16),(240,25),(0,16),(240,0)):
             with self.assertRaises(ValueError):clips.make_pack(bytes(32),{'idle':[b'123456']},edge,fps)
