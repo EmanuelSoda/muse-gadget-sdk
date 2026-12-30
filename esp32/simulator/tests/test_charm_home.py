@@ -162,6 +162,18 @@ def main():
         near(at((233, 440)), (255, 0, 0), "the animated character")
         near(at((233, 460)), (0x10, 0x10, 0x10), "its eye")
         near(at((290, 450)), paper, "paper around the animated character")
+        # Its outline, mixed with the black, is mixed with paper; dark that is the character's own stays: a hat, a frame.
+        edge = folder / "edge.rgb565"
+        gray = lambda v: (v >> 3 << 11 | v >> 2 << 5 | v >> 3).to_bytes(2, "little")
+        edge.write_bytes(b"".join(gray(0 if x < 100 or x >= 300 or y < 100 else 110 if x in (100, 299) else 40 if y < 200 else 0 if 190 <= x < 210 and 290 <= y < 310 else 230)
+                                  for y in range(400) for x in range(400)))
+        at = render(folder, light + ALONE + f"clip.idle=400 400 1 1000 {edge}\nadvance=1500\n", "w175")
+        for y, what in ((210, "beside its hat"), (400, "beside it")):
+            near(at((125, y)), paper, f"paper {what}")
+        assert min(min(at((x, 400))) for x in range(125, 145)) > 150, "a dark outline on paper"
+        near(at((233, 210)), (40, 40, 40), "its dark hat")
+        assert max(max(at((x, 366))) for x in range(227, 239)) < 40, "its eye has holes"
+        near(at((145, 210)), (40, 40, 40), "its dark hat near the edge")
         near(render(folder, light + "page=settings\nadvance=900\n", "w175")((233, 90)), WHITE, "a row on paper")
         # Turned: the picture stays upright, and Talk goes where its key is now.
         for tilt, talk, other in ((1, (381, 381), (50, 155)), (2, (85, 381), (416, 155)), (3, (50, 155), (416, 155))):

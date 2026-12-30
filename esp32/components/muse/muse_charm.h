@@ -135,7 +135,7 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
  * character's own is lighter than CHARM_EMPTY. */
 #define CHARM_EMPTY(v) (((v) & 0xf79eu) == 0)   /* of RGB565; a video's black isn't quite */
 uint32_t muse_charm_shade(uint32_t color);      /* a shape's, drawn without styles */
-void muse_charm_theme_changed(const uint16_t *rest);   /* LVGL's task, after the theme's tick; the still picture or NULL */
+void muse_charm_theme_changed(uint16_t *rest);   /* LVGL's task, after the theme's tick; the still picture or NULL */
 /* Automatic: light by day. Every frame. */
 void muse_charm_daylight(void);
 
@@ -180,7 +180,7 @@ typedef enum {
 /* The placed picture, moving (LVGL's task). muse_charm_live takes a copy to
  * draw from, NULL without the memory; the tick draws the pose for the mode,
  * the voice's level and what was done to it (muse_charm_react). */
-uint16_t *muse_charm_live(const uint16_t *rest);
+uint16_t *muse_charm_live(uint16_t *rest, bool fresh);
 void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, charm_place_t place, float level);
 
 /* What was done to it. Each plays once over whatever it is doing, but the nap, which lasts until CHARM_CALM. */
@@ -259,12 +259,12 @@ static inline void muse_charm_place(uint16_t *s, uint8_t *m, uint16_t *d, int w,
 {
     (void)s; (void)m; (void)d; (void)w; (void)h;
 }
-static inline uint16_t *muse_charm_live(const uint16_t *r) { (void)r; return NULL; }
+static inline uint16_t *muse_charm_live(uint16_t *r, bool f) { (void)r; (void)f; return NULL; }
 typedef enum { CHARM_AT_REST, CHARM_AT_TALK, CHARM_AT_CONTROLS, CHARM_AT_REPLY, CHARM_AT_CARD } charm_place_t;
 typedef enum { CHARM_CALM, CHARM_DIZZY, CHARM_NAPPING } charm_react_t;
 static inline charm_react_t muse_charm_reacting(uint32_t *ms) { (void)ms; return CHARM_CALM; }
 static inline int muse_charm_sway(void) { return 0; }
-static inline void muse_charm_theme_changed(const uint16_t *rest) { (void)rest; }
+static inline void muse_charm_theme_changed(uint16_t *rest) { (void)rest; }
 static inline void muse_charm_daylight(void) { }
 static inline void muse_charm_rims_reset(void) { }
 static inline void muse_charm_play_build(lv_obj_t *h, int t, int s, int c) { (void)h; (void)t; (void)s; (void)c; }

@@ -864,11 +864,17 @@ void muse_charm_accent_set(uint32_t rgb)
 uint32_t muse_charm_accent(void) { return s_accent; }
 
 static struct {
-    uint16_t *px;
+    uint16_t *px;          /* the animation's picture as it goes on paper, then a byte of work for each pixel */
     const uint16_t *of;
     uint32_t rev;
     int w, h;
 } s_inked;
+typedef struct { uint32_t at; uint16_t was; } edge_t;
+static struct {            /* the still's pixels that are drawn otherwise on paper: changed in place, and put back */
+    uint16_t *of;
+    edge_t *px;
+    int n;
+} s_still;
 
 void muse_charm_clip_set(charm_clip_kind_t kind, const charm_clip_t *clip)
 {
@@ -888,8 +894,11 @@ void muse_charm_stream_set(const uint16_t *px, int w, int h, uint32_t rev)
     s_stream.rev = px ? rev : 0;
 }
 
-uint16_t *muse_charm_live(const uint16_t *rest)
+static void still_on(uint16_t *px, uint16_t ground);
+
+uint16_t *muse_charm_live(uint16_t *rest, bool fresh)
 {
+    if (fresh) s_still.of = NULL;   /* another picture can be at the same address */
     if (!s_live) {
         s_live = heap_caps_malloc(PANEL * PANEL * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
         if (!s_live) {
@@ -897,6 +906,7 @@ uint16_t *muse_charm_live(const uint16_t *rest)
         }
     }
     s_ground = ground_now();
+    still_on(rest, s_ground);
     for (int i = 0; i < PANEL * PANEL; i++) s_live[i] = rest[i] ? rest[i] : s_ground;
     for (int y = 0; y < PANEL; y++) {   /* pose() leaves what's off the round panel */
         int dy = y - MID, chord = (int)sqrtf((float)(MID * MID - dy * dy));
@@ -920,9 +930,248 @@ static inline uint32_t on_ground(uint16_t v, uint32_t ground)
     return ground && CHARM_EMPTY(v) ? ground : spread(v);
 }
 
-/* On paper, an animation's picture with only the black around the character left empty: its eyes are as black, and
- * would show the paper. (An outline as black that borders on the ground goes with it.) Sweeps as
- * spread_from_edge's, in a copy kept until the picture changes. */
+/* ---- a picture cut on black, on paper ---- */
+
+#define GRID 52   /* the panel's 9 px squares; a smaller picture's are as much of it */
+#define GLOWS 5   /* rounds */
+#define EDGE 3    /* a character's outline mixes with the black this deep */
+enum { SOLID = 0, DIM = 254, OUTSIDE = 255 };   /* between: how far in it is, to EDGE + 1 */
+
+typedef struct {
+    int cell, across, down;
+    uint8_t most[GRID * GRID];    /* the brightest nearby */
+    uint8_t empty[GRID * GRID];   /* how much of what is near is outside, of 255 */
+    uint8_t grown[GRID * GRID];   /* that is more than it was */
+} near_t;
+
+static inline int bright(uint16_t v)
+{
+    int r = v >> 11 << 3, g = (v >> 5 & 63) << 2, b = (v & 31) << 3;
+    return r > g ? (r > b ? r : b) : g > b ? g : b;
+}
+
+/* Between the middles of the squares, so that they don't show. */
+static int smooth(const near_t *n, const uint8_t *of, int x, int y)
+{
+    int c = n->cell, gx = x - c / 2, gy = y - c / 2;
+    gx = gx < 0 ? 0 : gx;
+    gy = gy < 0 ? 0 : gy;
+    int i = gx / c, j = gy / c, fx = gx % c, fy = gy % c;
+    int i2 = i + 1 < n->across ? i + 1 : i, j2 = j + 1 < n->down ? j + 1 : j;
+    int a = of[j * GRID + i] * (c - fx) + of[j * GRID + i2] * fx, b = of[j2 * GRID + i] * (c - fx) + of[j2 * GRID + i2] * fx;
+    return (a * (c - fy) + b * fy) / (c * c);
+}
+
+/* The black and the dim joined to the picture's sides become OUTSIDE, and to its bottom: between the legs. Only
+ * in `in`, where there is some new. */
+static void outside_in(uint8_t *m, int w, int h, lv_area_t in)
+{
+    bool changed = true;
+    for (int pass = 0; pass < 8 && (changed || pass < 2); pass++) {
+        bool up = pass & 1;
+        changed = false;
+        for (int n = in.y1; n <= in.y2; n++) {   /* down, then up; each row both ways */
+            int y = up ? in.y1 + in.y2 - n : n;
+            uint8_t *row = m + y * w;
+            const uint8_t *next = up ? (y < h - 1 ? row + w : NULL) : y ? row - w : NULL;
+            bool open = !in.x1 || row[in.x1 - 1] == OUTSIDE;
+            for (int x = in.x1; x <= in.x2; x++) {
+                if (row[x] == DIM && (open || !next || next[x] == OUTSIDE)) {
+                    row[x] = OUTSIDE;
+                    changed = true;
+                }
+                open = row[x] == OUTSIDE;
+            }
+            open = in.x2 == w - 1 || row[in.x2 + 1] == OUTSIDE;
+            for (int x = in.x2; x >= in.x1; x--) {
+                if (row[x] == DIM && open) {
+                    row[x] = OUTSIDE;
+                    changed = true;
+                }
+                open = row[x] == OUTSIDE;
+            }
+        }
+    }
+}
+
+/* How much the brightness changes here: a glow's does everywhere, a dark hat's hardly. */
+static int slope(const uint16_t *src, int w, int h, int x, int y)
+{
+    const uint16_t *p = src + y * w;
+    int l = x > 1 ? x - 2 : 0, r = x < w - 2 ? x + 2 : w - 1, u = y > 1 ? -2 * w : 0, d = y < h - 2 ? 2 * w : 0;
+    return abs(bright(p[r]) - bright(p[l])) + abs(bright(p[x + d]) - bright(p[x + u]));
+}
+
+/* After a change in `in`: `once` has how many of a square's pixels are outside. */
+static void how_empty(near_t *n, uint8_t *once, const uint8_t *m, int w, int h, lv_area_t in)
+{
+    int c = n->cell, full = c * c < 255 ? c * c : 255;
+    for (int j = in.y1 / c; j <= in.y2 / c; j++) {
+        for (int i = in.x1 / c; i <= in.x2 / c; i++) {
+            int right = (i + 1) * c < w ? (i + 1) * c : w, down = (j + 1) * c < h ? (j + 1) * c : h, sum = 0;
+            for (int y = j * c; y < down; y++) {
+                for (int x = i * c; x < right; x++) sum += m[y * w + x] == OUTSIDE;
+            }
+            once[j * GRID + i] = sum < 255 ? sum : 255;
+        }
+    }
+    for (int j = 0; j < n->down; j++) {
+        for (int i = 0; i < n->across; i++) {
+            int sum = 0, of = 0;
+            for (int b = j ? j - 1 : 0; b <= j + 1 && b < n->down; b++) {
+                for (int a = i ? i - 1 : 0; a <= i + 1 && a < n->across; a++, of++) sum += once[b * GRID + a];
+            }
+            sum = (sum * 255 + of * full - 1) / (of * full);   /* 0: none at all */
+            if (sum > 255) sum = 255;
+            n->grown[j * GRID + i] = sum > n->empty[j * GRID + i] + 4;
+            n->empty[j * GRID + i] = sum;
+        }
+    }
+}
+
+static inline int further(int d) { return d == OUTSIDE ? 1 : d == SOLID || d > EDGE ? EDGE + 1 : d + 1; }
+
+static bool thick_near(const near_t *n, const uint8_t *thick, int x, int y)
+{
+    int i = x / n->cell, j = y / n->cell;
+    for (int b = j ? j - 1 : 0; b <= j + 1 && b < n->down; b++) {
+        for (int a = i ? i - 1 : 0; a <= i + 1 && a < n->across; a++) {
+            if (thick[b * GRID + a]) return true;
+        }
+    }
+    return false;
+}
+
+/* What the picture is on paper, where that isn't just its black left out: `src` to `dst`, with a byte
+ * of work for each pixel in `m`. A pixel at the outline is the character's color mixed with black, and a sparkler's glow is
+ * light on black: as much of the black as is in them becomes paper. How much is told from the brightest nearby, so a dark hat
+ * or a dark frame, dark all through, stays. Black inside the character stays black.
+ * `cut`: its outside is 0 and nothing else is (muse_charm_place). False: no memory. */
+static bool on_paper(const uint16_t *src, uint16_t *dst, uint8_t *m, int w, int h, uint16_t paper, bool cut)
+{
+    near_t *n = heap_caps_calloc(1, sizeof(*n), MALLOC_CAP_SPIRAM);
+    uint8_t *once = heap_caps_calloc(1, GRID * GRID, MALLOC_CAP_SPIRAM);
+    if (!n || !once) {
+        heap_caps_free(n);
+        heap_caps_free(once);
+        return false;
+    }
+    int c = n->cell = ((w > h ? w : h) + GRID - 1) / GRID;
+    int full = c * c < 255 ? c * c : 255;
+    n->across = (w + c - 1) / c;
+    n->down = (h + c - 1) / c;
+    for (int y = 0; y < h; y++) {
+        uint8_t *to = once + y / c * GRID;
+        for (int x = 0; x < w; x++) {
+            int v = bright(src[y * w + x]);
+            if (v > to[x / c]) to[x / c] = v;
+        }
+    }
+    for (int j = 0; j < n->down; j++) {
+        for (int i = 0; i < n->across; i++) {
+            int most = 0;
+            for (int b = j ? j - 1 : 0; b <= j + 1 && b < n->down; b++) {
+                for (int a = i ? i - 1 : 0; a <= i + 1 && a < n->across; a++) {
+                    if (once[b * GRID + a] > most) most = once[b * GRID + a];
+                }
+            }
+            n->most[j * GRID + i] = most;
+        }
+    }
+    for (int i = 0; i < w * h; i++) m[i] = cut ? src[i] ? SOLID : OUTSIDE : CHARM_EMPTY(src[i]) ? DIM : SOLID;
+    if (!cut) outside_in(m, w, h, (lv_area_t){ 0, 0, w - 1, h - 1 });
+    how_empty(n, once, m, w, h, (lv_area_t){ 0, 0, w - 1, h - 1 });
+    /* A glow's dim part, into which the outside goes on. It has no color to speak of, unlike a red mitten's shade, and little
+     * but the outside around, unlike the shade under a laptop. Inward from round to round. */
+    for (int round = 0; round < GLOWS; round++) {
+        lv_area_t in = { w, h, -1, -1 };
+        for (int y = 0; y < h; y++) {
+            for (int i = 0; i < n->across; i++) {
+                int at = y / c * GRID + i, most = n->most[at], end = (i + 1) * c < w ? (i + 1) * c : w;
+                if (!n->grown[at] || n->empty[at] < 40 || once[at] == full || most < 32) continue;
+                for (int x = i * c; x < end; x++) {
+                    uint8_t *p = &m[y * w + x];
+                    if (*p != SOLID) continue;
+                    uint16_t v = src[y * w + x];
+                    int r = v >> 11 << 3, g = (v >> 5 & 63) << 2, b = (v & 31) << 3, top = bright(v);
+                    int low = r < g ? (r < b ? r : b) : g < b ? g : b;
+                    if (top < 200 && (top - low) * 2 < top + 16 && top * 5 < most * 4 && slope(src, w, h, x, y) * 6 > top &&
+                        smooth(n, n->empty, x, y) >= 64) {
+                        *p = DIM;
+                        if (x < in.x1) in.x1 = x;
+                        if (x > in.x2) in.x2 = x;
+                        if (y < in.y1) in.y1 = y;
+                        in.y2 = y;
+                    }
+                }
+            }
+        }
+        if (in.x2 < 0) break;
+        outside_in(m, w, h, in);
+        how_empty(n, once, m, w, h, in);
+    }
+    /* How far in from the outside, as far as it matters, and where something is thicker than its outline: what isn't is a
+     * spark on its own. Squares with no outside near are the picture as it is. */
+    memset(once, 0, GRID * GRID);
+    for (int y = 0; y < h; y++) {
+        for (int i = 0; i < n->across; i++) {
+            int end = (i + 1) * c < w ? (i + 1) * c : w;
+            if (!n->empty[y / c * GRID + i]) continue;
+            for (int x = i * c; x < end; x++) {
+                uint8_t *p = &m[y * w + x];
+                if (*p == OUTSIDE) continue;
+                int up = y ? further(p[-w]) : EDGE + 1, left = x ? further(p[-1]) : EDGE + 1;
+                *p = up < left ? up : left;
+            }
+        }
+    }
+    for (int y = h - 1; y >= 0; y--) {
+        for (int i = n->across - 1; i >= 0; i--) {
+            int at = y / c * GRID + i, end = (i + 1) * c < w ? (i + 1) * c : w;
+            if (!n->empty[at]) {
+                once[at] = 1;
+                continue;
+            }
+            for (int x = end - 1; x >= i * c; x--) {
+                uint8_t *p = &m[y * w + x];
+                if (*p == OUTSIDE) continue;
+                int d = *p, down = y < h - 1 ? further(p[w]) : d, right = x < w - 1 ? further(p[1]) : d;
+                d = down < d ? down : d;
+                *p = d = right < d ? right : d;
+                if (d == EDGE + 1) once[at] = 1;
+            }
+        }
+    }
+    int pr = paper >> 11, pg = paper >> 5 & 63, pb = paper & 31;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint16_t v = src[y * w + x];
+            int in = m[y * w + x];
+            uint16_t *o = &dst[y * w + x];
+            if (in == OUTSIDE && CHARM_EMPTY(v)) {
+                *o = 0;
+                continue;
+            }
+            if (in == SOLID || (in > EDGE && in != OUTSIDE)) {
+                *o = CHARM_EMPTY(v) ? INK_565 : v;
+                continue;
+            }
+            /* What would be all of it: the brightest nearby, and for a spark on its own no less than a light's. */
+            int whole = smooth(n, n->most, x, y), top = bright(v);
+            if (whole < 200 && !thick_near(n, once, x, y)) whole = 200;
+            int black = whole > top ? 256 - top * 256 / whole : 0;   /* of 256 */
+            if (in == EDGE) black /= 2;
+            int r = (v >> 11) + (pr * black >> 8), g = (v >> 5 & 63) + (pg * black >> 8), b = (v & 31) + (pb * black >> 8);
+            v = (r > 31 ? 31 : r) << 11 | (g > 63 ? 63 : g) << 5 | (b > 31 ? 31 : b);
+            *o = CHARM_EMPTY(v) ? INK_565 : v;
+        }
+    }
+    heap_caps_free(n);
+    heap_caps_free(once);
+    return true;
+}
+
+/* An animation's picture for the ground: itself on black, else a copy kept until the picture changes. */
 static const uint16_t *inked(const uint16_t *src, int w, int h, uint32_t rev)
 {
     if (!s_ground) {
@@ -933,42 +1182,43 @@ static const uint16_t *inked(const uint16_t *src, int w, int h, uint32_t rev)
     if (s_inked.px && s_inked.of == src && s_inked.rev == rev && s_inked.w == w && s_inked.h == h) return s_inked.px;
     if (!s_inked.px || s_inked.w * s_inked.h != w * h) {
         heap_caps_free(s_inked.px);
-        s_inked.px = heap_caps_malloc((size_t)w * h * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-        if (!s_inked.px) return src;   /* its eyes are paper, for now */
+        s_inked.px = heap_caps_malloc((size_t)w * h * 3, MALLOC_CAP_SPIRAM);
     }
-    uint16_t *m = s_inked.px;
-    for (int i = 0; i < w * h; i++) m[i] = CHARM_EMPTY(src[i]) ? INK_565 : src[i];
-    bool changed = true;
-    for (int pass = 0; pass < 4 && changed; pass++) {
-        changed = false;
-        for (int n = 0; n < h; n++) {   /* down, then up; each row both ways. Not in from the bottom: it runs off it */
-            int y = pass & 1 ? h - 1 - n : n;
-            uint16_t *row = m + y * w;
-            const uint16_t *next = pass & 1 ? (n ? row + w : NULL) : (n ? row - w : NULL);
-            bool open = true;   /* the side */
-            for (int x = 0; x < w; x++) {
-                if (row[x] == INK_565 && (open || (next ? !next[x] : !y))) {
-                    row[x] = 0;
-                    changed = true;
-                }
-                open = !row[x];
-            }
-            open = true;
-            for (int x = w - 1; x >= 0; x--) {
-                if (row[x] == INK_565 && open) {
-                    row[x] = 0;
-                    changed = true;
-                }
-                open = !row[x];
-            }
-        }
-        if (!pass) changed = true;   /* up once at least */
-    }
-    s_inked.of = src;
-    s_inked.rev = rev;
+    if (!s_inked.px) return src;   /* with its dark edge, for now */
     s_inked.w = w;
     s_inked.h = h;
-    return m;
+    s_inked.of = NULL;
+    if (!on_paper(src, s_inked.px, (uint8_t *)(s_inked.px + w * h), w, h, s_ground, false)) return src;
+    s_inked.of = src;
+    s_inked.rev = rev;
+    return s_inked.px;
+}
+
+/* The still picture for the ground, in place: a second one of its size would keep the animations out of memory. */
+static void still_on(uint16_t *px, uint16_t ground)
+{
+    if (s_still.of == px) {
+        for (int i = 0; i < s_still.n; i++) px[s_still.px[i].at] = s_still.px[i].was;
+    }
+    heap_caps_free(s_still.px);
+    memset(&s_still, 0, sizeof(s_still));
+    if (!ground) return;
+    const int all = PANEL * PANEL;
+    uint16_t *to = heap_caps_malloc((size_t)all * 3, MALLOC_CAP_SPIRAM);
+    if (to && on_paper(px, to, (uint8_t *)(to + all), PANEL, PANEL, ground, true)) {
+        int n = 0;
+        for (int i = 0; i < all; i++) n += to[i] != px[i];
+        s_still.px = n ? heap_caps_malloc(n * sizeof(edge_t), MALLOC_CAP_SPIRAM) : NULL;
+        if (s_still.px) {
+            for (int i = 0; i < all; i++) {
+                if (to[i] == px[i]) continue;
+                s_still.px[s_still.n++] = (edge_t){ i, px[i] };
+                px[i] = to[i];
+            }
+            s_still.of = px;
+        }
+    }
+    heap_caps_free(to);
 }
 
 #define PAGE_ROOM 215   /* what shows of it under a reply */
@@ -1469,14 +1719,14 @@ void muse_charm_pick_set(lv_obj_t *pick, bool picked, int cx, int cy)
 
 /* ---- the light look ------------------------------------------------------ */
 
-void muse_charm_theme_changed(const uint16_t *rest)
+void muse_charm_theme_changed(uint16_t *rest)
 {
     uint16_t ground = ground_now();
     if (s_live && ground != s_ground) {
         s_ground = ground;
         /* The tick draws it as it stands; this is for the panel's corners, and for sliding home before a tick. */
         if (rest) {
-            muse_charm_live(rest);
+            muse_charm_live(rest, false);
         } else {
             for (int i = 0; i < PANEL * PANEL; i++) s_live[i] = ground;
             s_drawn = (lv_area_t){ 0, 0, PANEL - 1, PANEL - 1 };

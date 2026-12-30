@@ -3306,7 +3306,7 @@ static void face_bg_sync(void)
         s_face_bg_dsc.header.h = s_h;
         s_face_bg_dsc.header.stride = s_w * sizeof(uint16_t);
         s_face_bg_dsc.data_size = (size_t)s_w * s_h * sizeof(uint16_t);
-        const uint16_t *live = muse_charm_on() ? muse_charm_live(next) : NULL;   /* drawn from here, moving */
+        const uint16_t *live = muse_charm_on() ? muse_charm_live(next, true) : NULL;   /* drawn from here, moving */
         s_face_bg_dsc.data = (const uint8_t *)(live ? live : next);
         lv_image_set_src(s_face_bg, NULL);
         lv_image_cache_drop(&s_face_bg_dsc);   /* the same descriptor, new pixels: nothing cached of the old */
