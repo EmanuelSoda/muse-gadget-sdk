@@ -59,7 +59,7 @@ void sim_apps_lock(void)
 
 void sim_apps_unlock(void) { pthread_mutex_unlock(&s_lvgl); }
 
-static bool s_started, s_on;
+static bool s_started, s_on, s_folder;   /* s_folder: we are in the apps' own folder */
 
 void sim_apps_yield(void)
 {
@@ -141,6 +141,7 @@ bool muse_settings_apps_on(void) { return s_on; }
 /* A gadget restarts for it. */
 void muse_settings_set_apps_on(bool on)
 {
+    on = on && s_folder;   /* elsewhere the store would tidy up someone else's files */
     s_on = on;
     if (!on) muse_app_view_power();
     start_once();
@@ -150,7 +151,9 @@ void muse_settings_set_apps_on(bool on)
 
 void sim_apps_start(const char *dir, bool on)
 {
-    s_on = on && (!mkdir(dir, 0700) || !access(dir, W_OK)) && !chdir(dir);   /* the store's folders are relative */
+    /* The store's folders are relative: go there even while off, as Run apps may come on later. */
+    s_folder = (!mkdir(dir, 0700) || !access(dir, W_OK)) && !chdir(dir);
+    s_on = on && s_folder;
     start_once();
 }
 
@@ -330,7 +333,7 @@ int muse_voice_play_sound(const int16_t *pcm, size_t frames, muse_voice_sound_do
     if (muse_voice_in_call() || muse_state_mode(NULL) != MUSE_MODE_IDLE) return 0;
     pthread_mutex_lock(&s_sound_lock);
     int n = 0;
-    if (!s_audio) {
+    if (!s_audio && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         const SDL_AudioSpec want = { .freq = 16000, .format = AUDIO_S16SYS, .channels = 1, .samples = 512 };
         s_audio = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
         if (s_audio) SDL_PauseAudioDevice(s_audio, 0);
@@ -362,8 +365,8 @@ static bool sound_end(bool cut)
         s_sounds_n--;
     }
     int left = s_sounds_n;
+    if (ends) first.done(first.ctx, !cut, left);   /* under the lock: done before stop_sound returns */
     pthread_mutex_unlock(&s_sound_lock);
-    if (ends) first.done(first.ctx, !cut, left);
     return ends;
 }
 

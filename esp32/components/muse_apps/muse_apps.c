@@ -1380,6 +1380,11 @@ static void run(req_t *r)
             run_failed(r, covered, "fetch_failed", err);
             return;
         }
+        if (!muse_settings_apps_on()) {   /* turned off meanwhile */
+            free(bytes);
+            run_failed(r, covered, "refused", "Run apps is off");
+            return;
+        }
     } else if (r->id[0]) {
         /* An installed app: by convention its folder on the VM is its id's,
          * where its relative file_read and ui_image_load paths point. */

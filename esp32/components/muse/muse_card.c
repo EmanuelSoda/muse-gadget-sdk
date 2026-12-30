@@ -58,6 +58,7 @@ typedef struct {
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static card_t s_next;       /* the last one Muse sent */
+static uint32_t s_next_at;
 static unsigned s_sent;     /* how many so far */
 
 /* The text with stand-ins for what the fonts lack, except the degree sign. False: it is longer than fits. */
@@ -102,7 +103,7 @@ static bool take(const cJSON *params, const char *key, char *out, size_t cap)
     if (!v || cJSON_IsNull(v)) return true;
     char number[24];
     if (cJSON_IsNumber(v)) {
-        snprintf(number, sizeof(number), "%g", v->valuedouble);
+        snprintf(number, sizeof(number), "%.10g", v->valuedouble);
         return clean(out, cap, number);
     }
     return cJSON_IsString(v) && v->valuestring && clean(out, cap, v->valuestring);
@@ -180,6 +181,7 @@ const char *muse_card_command(const cJSON *params)
     if (!muse_charm_on()) return "this screen has no cards";
     portENTER_CRITICAL(&s_mux);
     s_next = card;
+    s_next_at = lv_tick_get();
     s_sent++;
     portEXIT_CRITICAL(&s_mux);
     muse_state_set_asleep(false);
@@ -592,6 +594,7 @@ void muse_card_tick(muse_mode_t mode, bool free)
         s_seen = s_sent;
         s_card = s_next;
     }
+    if (fresh && now - s_next_at > 5000) fresh = false;   /* an app or a menu hid the face: it is old now */
     portEXIT_CRITICAL(&s_mux);
     if (mode == MUSE_MODE_LISTENING || !free) {
         if (s_up) hide();   /* one that came meanwhile is gone too: it answered something else */
