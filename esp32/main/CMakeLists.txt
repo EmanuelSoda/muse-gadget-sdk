@@ -398,7 +398,7 @@ elseif(CONFIG_MUSE_PIXEL_AVATAR)
     target_sources(${COMPONENT_LIB} PRIVATE "avatar_files.c")
     if(CONFIG_MUSE_AVATAR_ANIMATIONS)
         # ...and the charm home's clips (face_motion.c), with the console their tool talks to.
-        target_sources(${COMPONENT_LIB} PRIVATE "face_motion.c" "avatar_identity.c" "avatar_request.c"
+        target_sources(${COMPONENT_LIB} PRIVATE "face_motion.c" "clip_fetch.c" "avatar_identity.c" "avatar_request.c"
                        "avatar_clip_refs.c" "avatar_motion_console.c")
     endif()
     idf_component_get_property(avatar_littlefs joltwallet__littlefs COMPONENT_LIB)

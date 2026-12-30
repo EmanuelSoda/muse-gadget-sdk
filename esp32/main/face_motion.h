@@ -18,3 +18,6 @@
 #include <stdint.h>
 /* The stored picture's digest (pixel_avatar.c's identity), or NULL: none. */
 void face_motion_source(const uint8_t key[32]);
+/* From the app's own task, about once a second: starts a look at the Muse's files for the picture's animations
+ * (clip_fetch.h) when one is due. */
+void face_motion_tick(void);

@@ -2004,6 +2004,12 @@ void mg_face_start(void)
 #if CONFIG_MUSE_UI_CHARM
 #define CHARM_LOOK_US (10LL * 60 * 1000 * 1000)
 static int64_t s_charm_look FACE_PSRAM_BSS;   /* the charm home's next look at the Muse's avatar */
+static atomic_bool s_look_soon;
+
+void mg_face_look_soon(void)
+{
+    atomic_store(&s_look_soon, true);
+}
 #endif
 
 void mg_face_tick(void)
@@ -2027,7 +2033,7 @@ void mg_face_tick(void)
         face_sched_on_session(&s_sched, ++s_gen, now);   /* a look owed goes now */
 #if CONFIG_MUSE_UI_CHARM
         s_charm_look = now + CHARM_LOOK_US;
-    } else if (open && s_loaded && s_from_avatar && now >= s_charm_look) {
+    } else if (open && s_loaded && s_from_avatar && (atomic_exchange(&s_look_soon, false) || now >= s_charm_look)) {
         /* The charm home is the character: its look, changed on another device, is followed without waiting for a new
          * session. Never holds one; unchanged, it is three small requests. */
         s_charm_look = now + CHARM_LOOK_US;

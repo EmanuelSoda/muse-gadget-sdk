@@ -565,6 +565,15 @@ bool muse_avatar_motion_install_commit(void) {
     }
     return ok;
 }
+bool muse_avatar_motion_installing(void) {return atomic_load(&s_installing);}
+bool muse_avatar_motion_installed(uint8_t *header) {
+    uint8_t source[32],binding[32],stored[32];unsigned epoch;
+    if(!keys(source,binding,&epoch) || !muse_avatar_files_mount())return false;
+    FILE *f=fopen(PACK_FILE,"rb");if(!f)return false;
+    bool ok=fread(stored,1,32,f)==32 && !memcmp(stored,binding,32) &&
+        fread(header,1,MUSE_AVATAR_PACK_HEADER,f)==MUSE_AVATAR_PACK_HEADER;
+    fclose(f);return ok;
+}
 void muse_avatar_motion_clear(void) {
     /* Upload RAM is owned only by the serial task. Binding invalidation
      * rejects its next chunk/commit without freeing it on another task. */

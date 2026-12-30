@@ -106,6 +106,8 @@ void mg_face_start(void);
  * stream) when the boot's check, a look, a store or a Pick or Size change is
  * due. Never blocks. */
 void mg_face_tick(void);
+/* The charm home: a look at the Muse's avatar at the next tick with a session open (its animations changed). */
+void mg_face_look_soon(void);
 /* The pairing went: the picture, the name and the pick are erased now. */
 bool mg_face_forget(const char *why);   /* false: the record's erase failed, or an export of it didn't stop in 1 s */
 /* face.set {path, byte_len, etag?}: an asynchronous result once read. */

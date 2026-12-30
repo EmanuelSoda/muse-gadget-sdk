@@ -90,6 +90,7 @@
 #include "daily_wake.h"
 #include "sound_play.h"
 #include "mg_face.h"
+#include "face_motion.h"
 #include "button.h"
 #include "tunnel_netif.h"
 #include "tunnel_relay.h"
@@ -7239,6 +7240,9 @@ static void __attribute__((noreturn)) run_ble_standalone(void) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         muse_bootguard_tick_reachable();   // stays reachable, not only becomes reachable
         mg_face_tick();   // the avatar face's worker, only while it has work (mg_face.h)
+#if CONFIG_MUSE_AVATAR_ANIMATIONS && !CONFIG_MUSE_AVATAR_SYNC
+        face_motion_tick();   // its new animations, from the Muse's files (clip_fetch.h)
+#endif
 #if CONFIG_MUSE_PIXEL_AVATAR
         muse_pixel_avatar_poll();   // its worker's retry and an open upload's expiry (no LVGL timer runs during video)
 #endif
@@ -8107,5 +8111,8 @@ void app_run(void) {
         }
 #endif
         mg_face_tick();   // the avatar face's worker, only while it has work (mg_face.h)
+#if CONFIG_MUSE_AVATAR_ANIMATIONS && !CONFIG_MUSE_AVATAR_SYNC
+        face_motion_tick();   // its new animations, from the Muse's files (clip_fetch.h)
+#endif
     }
 }

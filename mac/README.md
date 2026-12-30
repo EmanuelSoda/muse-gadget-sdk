@@ -68,6 +68,11 @@ Change your character's look in the Muse app and it changes here too, within
 about half a minute. Muse makes the videos of a new look after its picture, so
 for a minute or two the picture moves by itself.
 
+For a [charm on a real board](../esp32/docs/charm-waveshare-175c.md), the Mac also
+makes small copies of the animations and saves them among your own Muse's files
+(two files in `workspace/devices/charm/`, at most 384 KB each). The board fetches them
+from there. They stay in your own Muse's files, and a new look replaces them.
+
 Messages go to your main Muse chat. Muse gets no commands on the Mac: this
 gadget registers only its usage guide, so Muse can't run anything or read files
 here.

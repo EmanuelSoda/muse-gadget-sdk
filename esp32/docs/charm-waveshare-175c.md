@@ -22,18 +22,25 @@ Pair it in the Muse app as any gadget. Your character's picture comes by itself 
 
 ### Its animations
 
-The app's videos are too large for the board to decode, so a computer makes small ones from them and installs them
-over USB. They come through the board's own connection to your Muse: no token is copied to the computer, and the
-videos are deleted from it afterwards. With the board paired, online and on USB (`tools/muse/ports.py` lists its port):
+The app's videos are too large for the board to decode, so a computer makes small ones from them. With
+[the charm on your Mac](../../mac/README.md) open and signed in to the same Muse, this happens by itself: the Mac
+saves them among your own Muse's files (`workspace/devices/charm/`), and the board, which looks there
+once a minute while it's awake, installs them over its own connection. After you change your character, that is a few
+minutes in all: Muse makes the new videos after the new picture. If they're too large together, the
+board goes without the working one, then the waking one.
+
+With the Mac's charm closed, the board keeps to the new picture, which breathes, looks around and moves with the
+voice, and gets the animations when the charm is next open.
+
+Without the Mac's charm, install them over USB, again after each change of character. (Where the Mac saved its own for
+the same picture, the board goes back to those.) They come through the board's own
+connection to your Muse: no token is copied to the computer, and the videos are deleted from it afterwards. With the
+board paired, online and on USB (`tools/muse/ports.py` lists its port):
 
 ```sh
 python3 -m pip install imageio-ffmpeg     # unless you have ffmpeg
 python3 tools/muse/avatar_clips.py charm --port /dev/cu.usbmodemXXXX
 ```
-
-Run it again after you change your character. The new picture shows by itself within about ten minutes of being
-changed on another device; the old character's animations stop then, and until the new ones are installed the still
-picture breathes, looks around and moves with the voice.
 
 ## Buttons
 
@@ -60,6 +67,7 @@ picture breathes, looks around and moves with the voice.
 ## To check on the first board
 
 1. It starts, pairs, and shows the character. `face?` on the console: `src=avatar`, `last=` without an error.
-2. `avatar.motion` after installing the animations, for the pictures a second and skipped ones.
+2. The animations arrive by themselves with the Mac's charm open; `avatar.motion` says the pictures played and
+   skipped.
 3. Talk by the top button and on the screen, a long reply, then a call through the phone.
 4. An hour on battery with the screen on, and a night asleep.

@@ -56,10 +56,10 @@ def tone(seconds=0.4, rate=16000) -> bytes:
     return out.getvalue()
 
 
-def picture() -> bytes:
+def picture(color=(200, 60, 60), size=512) -> bytes:
     from PIL import Image
     out = io.BytesIO()
-    Image.new("RGB", (512, 512), (200, 60, 60)).save(out, format="JPEG")
+    Image.new("RGB", (size, size), color).save(out, format="JPEG")
     return out.getvalue()
 
 
@@ -104,6 +104,7 @@ class Muse(FakeVm):
         super().__init__(ws)
         self.answer, self.asked, self.paths, self.registered = answer, [], [], None
         self.files = {}   # what was sent whole, by path
+        self.disk, self.uploads = {}, 0   # the Muse's own files
         self.made = {"picture": 1000, "idle": 1100, "call": 1100}   # when each was made; its ETag too
 
     async def reply(self, stream, body=b"", status=200, end=True, headers=()):
@@ -123,7 +124,7 @@ class Muse(FakeVm):
 
     async def serve(self):
         await self.handshake()
-        chat, bodies = None, {}
+        chat, bodies, streams = None, {}, {}
         while True:
             service, frame = await self.next_request()
             if frame.kind == "body_chunk" and frame.stream_id == self.stream_id:
@@ -136,12 +137,12 @@ class Muse(FakeVm):
                 bodies[frame.stream_id] += frame.value.data
                 if not frame.value.end_body:
                     continue
-                path, body = "/chat/stream", bodies.pop(frame.stream_id)
+                path, body = streams.pop(frame.stream_id), bodies.pop(frame.stream_id)
             elif frame.kind == "request":
                 path, body = frame.value.path, frame.value.body or b""
                 self.paths.append((service, path))
-                if path == "/chat/stream" and not frame.value.end_body:
-                    bodies[frame.stream_id] = bytearray(body)
+                if path in ("/chat/stream", "/fs/upload") and not frame.value.end_body:
+                    bodies[frame.stream_id], streams[frame.stream_id] = bytearray(body), path
                     continue
             else:
                 continue
@@ -149,9 +150,23 @@ class Muse(FakeVm):
                 await self.answer_me(frame)
             elif path == "/api/gadget/identity":
                 await self.reply(frame.stream_id, json.dumps(IDENTITY).encode())
+            elif path.startswith("/fs/raw/"):
+                have = self.disk.get(path.removeprefix("/fs/raw/"))
+                first, last = re.fullmatch(r"bytes=(\d+)-(\d+)", next(
+                    h.value for h in frame.value.headers if h.key.lower() == "range")).groups()
+                await self.reply(frame.stream_id, (have or b"")[int(first):int(last) + 1], status=206 if have else 404)
+            elif path == "/fs/upload":
+                fields = [p.partition(b"\r\n\r\n") for p in bytes(body).split(bytes(body).partition(b"\r\n")[0])[1:-1]]
+                sent = {re.search(rb'name="(\w+)"', head)[1].decode(): value[:-2] for head, _, value in fields}
+                assert sent["overwrite"] == b"true"
+                self.disk[sent["path"].decode()] = sent["file"]
+                self.uploads += 1
+                await self.reply(frame.stream_id, b'{"ok":true}')
             elif "clip=" in path:
                 name = path.rpartition("=")[2]
                 await self.send_file(frame, name, lambda: video(448, 768) if name == "call" else video(480, 480))
+            elif "size=256" in path:   # what a board keeps when the first is too large for it
+                await self.send_file(frame, "picture", lambda: picture(size=256))
             elif path.startswith("/api/gadget/avatar"):
                 await self.send_file(frame, "picture", picture)
             elif path == "/chat/subscribe":
@@ -288,6 +303,50 @@ def test_a_look_changed_elsewhere_shows_here_and_never_mixes_with_the_last(tmp_p
         await served
         vm.cancel()
     asyncio.run(asyncio.wait_for(scenario(), 40))
+
+
+def test_a_board_gets_small_animations_of_the_same_picture(tmp_path, monkeypatch):
+    monkeypatch.setattr(charm, "LOOK_S", 0.05)
+
+    async def scenario():
+        gadget, session, muse = make(Screen(tmp_path), tmp_path, monkeypatch)
+        stop, vm = asyncio.Event(), asyncio.ensure_future(muse.serve())
+        served = asyncio.ensure_future(gadget.serve(session, {}, stop))
+        await until(lambda: muse.uploads == 2)
+        pack, small = (muse.disk[path] for path in charm.board_clips.PATHS)
+        # As the board reads it: the key it makes of the same picture, 240 px at 12 a second, one clip.
+        assert pack[:8] == b"MAVPK01\0" and pack[28:60] == charm.board_clips.picture_key(picture())
+        assert small[28:60] == charm.board_clips.picture_key(picture(size=256)) and small[64:] == pack[64:]
+        assert struct.unpack_from("<IHHHH", pack, 8) == (len(pack), 240, 240, 12, 1)
+        seen = len(muse.paths)
+        await until(lambda: len(muse.paths) > seen + 12)
+        assert muse.uploads == 2, "the same animations were saved again"
+        gadget._board_done = None   # as after a restart
+        seen = len(muse.paths)
+        await until(lambda: gadget._board_done)
+        assert muse.uploads == 2, "a restart saved the same animations again"
+        blue = {size: picture((60, 60, 200), size) for size in (512, 256)}
+        monkeypatch.setitem(globals(), "picture", lambda size=512: blue[size])
+        muse.made["picture"], muse.made["idle"], muse.made["call"] = 1150, 1180, 1190
+        await until(lambda: muse.uploads == 4)
+        assert [muse.disk[path][28:60] for path in charm.board_clips.PATHS] == [
+            charm.board_clips.picture_key(blue[size]) for size in (512, 256)]
+        stop.set()
+        await served
+        vm.cancel()
+    asyncio.run(asyncio.wait_for(scenario(), 60))
+
+
+def test_a_boards_animations_fit_or_are_given_up(tmp_path, monkeypatch):
+    clip = video(480, 480)
+    three = {"idle": clip, "wave": clip, "work": clip}
+    whole = len(charm.board_clips.make([bytes(32)], three)[0])
+    monkeypatch.setattr(charm.board_clips, "MAX_BYTES", whole - 1)
+    fewer, = charm.board_clips.make([bytes(32)], three)
+    assert struct.unpack_from("<I", fewer, 8)[0] == len(fewer) < whole
+    monkeypatch.setattr(charm.board_clips, "MAX_BYTES", 10)
+    with pytest.raises(ValueError):
+        charm.board_clips.make([bytes(32)], three)
 
 
 class CallAudio:
@@ -460,6 +519,7 @@ def test_the_last_look_shows_before_the_muse_answers(tmp_path, monkeypatch):
         gadget, session, muse = make(window, tmp_path, monkeypatch)
         assert await gadget.restore()
         await gadget.restore_clips()
+        assert gadget._key == charm.board_clips.picture_key(picture()) and set(gadget._videos) == {"idle"}
         told = [k for k, _ in window.told]
         assert "avatar_face" in told and "accent" in told and "clip.idle" in told and "clip.talk" in told
         # Then it answers: nothing has changed, so nothing is read again.

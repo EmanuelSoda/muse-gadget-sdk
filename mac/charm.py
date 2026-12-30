@@ -54,8 +54,9 @@ REPO = HERE.parent
 STATE = Path.home() / "Library/Application Support/Muse Charm"
 LOG = Path.home() / "Library/Logs/Muse Charm.log"
 os.environ.setdefault("MUSEGADGET_STATE_DIR", str(STATE))
-sys.path.insert(0, str(REPO / "linux/src"))
+sys.path[:0] = [str(REPO / "linux/src"), str(HERE)]
 
+import board_clips  # noqa: E402
 from musegadget import service, __version__, config, identity, muse_api, pair, server_hosts, tls  # noqa: E402
 from musegadget.ble_framing import CHUNK_STAGGER_S, MAX_PACKET_BYTES  # noqa: E402
 from musegadget.ble_setup import BluetoothUnavailable  # noqa: E402
@@ -82,6 +83,8 @@ READ_S_PER_CHAR = 0.06   # a page without speech stays this long
 TICK_S = 0.05
 MAX_PICTURE_BYTES = 8 * 1024 * 1024
 LOOK_S = 20               # how often the character is looked at for a change
+BOARD_WAIT_S = 600        # for a new look's last video, before a board gets the others without it
+BOARD_RETRY_S = 300       # after animations for a board that couldn't be made or saved
 LOOK_LATE_S = 3600        # a new look's videos are made by then
 CLIP_PX, CLIP_FPS = 400, 24   # the animations' size, as the home shows them, and speed
 CARE = r"1( \d{1,4}){3}( [01]){2} \d{1,12}"   # the window's line for the charm's needs (muse_care.h)
@@ -296,9 +299,10 @@ class Window:
 # ---- the character -----------------------------------------------------------
 
 
-def picture_path(identity_reply: object) -> str | None:
+def picture_path(identity_reply: object, below: bool = False) -> str | None:
     """The Muse's own still from GET /api/gadget/identity, as face_identity_parse() and face_identity_url()
-    (esp32/main/mg_face_core.c) choose it. Only a path on the Gadget API is taken."""
+    (esp32/main/mg_face_core.c) choose it. Only a path on the Gadget API is taken.
+    below: the next smaller copy, which a board keeps when the first is too large for it; None without one."""
     reply = identity_reply if isinstance(identity_reply, dict) else {}
     result = reply.get("result") if reply.get("ok") is True else None
     avatar = result.get("avatar") if isinstance(result, dict) else None
@@ -316,8 +320,10 @@ def picture_path(identity_reply: object) -> str | None:
     sizes = [n for n in stills.get("sizes") or [] if type(n) is int and 1 <= n <= 4096]
     if sizes and "jpeg" in (stills.get("formats") or []):
         size = min((n for n in sizes if n >= PANEL), default=max(sizes))
-        url += f"&size={size}&format=jpeg"
-    return url
+        if below:
+            size = max((n for n in sizes if n < size), default=None)
+        return f"{url}&size={size}&format=jpeg" if size else None
+    return None if below else url
 
 
 class File(typing.NamedTuple):
@@ -474,6 +480,12 @@ class Charm(Service):
     _look_at = None    # when it was made
     _accent = None
     _clips = 0
+    _key = _key_small = None   # a board's names for the picture, and for its smaller copy
+    _small = None      # where that is
+    _offered = frozenset()     # the videos the account has for a board
+    _board_late = 0.0
+    _board_seen = _board_done = None   # the animations last seen, and last saved, for a board
+    _board_next = 0.0
     _kept = None
     _told_away = False
 
@@ -482,6 +494,7 @@ class Charm(Service):
         self._shown = {}   # the playing animations: name -> (ETag, file)
         self._past = {}    # the last look's: name -> ETag
         self._past_until = 0.0
+        self._videos = {}  # the ones a board plays: name -> the account's own file
 
     async def serve(self, session, vm, stop) -> Outcome:
         self._vm = vm
@@ -517,6 +530,11 @@ class Charm(Service):
                     log.info("character: %s", type(exc).__name__)
                     if self._look is None:
                         print(f"Couldn't get your Muse's picture yet ({type(exc).__name__}).")
+                try:
+                    await self._for_boards(session)
+                except Exception as exc:  # noqa: BLE001 - only a board misses it; tried again later
+                    self._board_next = time.monotonic() + BOARD_RETRY_S
+                    log.info("board animations: %s: %s", type(exc).__name__, exc)
             await asyncio.sleep(LOOK_S)
 
     async def restore(self) -> bool:
@@ -525,10 +543,12 @@ class Charm(Service):
         about = self._kept.read()
         try:
             face = self.window.folder / "muse.ppm"
-            await asyncio.to_thread(write_face, (self._kept.folder / "picture").read_bytes(), face)
+            picture = (self._kept.folder / "picture").read_bytes()
+            await asyncio.to_thread(write_face, picture, face)
             self._look, self._look_at, color = about["etag"], about["modified"], about["accent"]
         except (OSError, ValueError, KeyError):
             return False
+        self._key = board_clips.picture_key(picture)
         if color:
             self._accent = color
             self.window.set(accent=color)
@@ -553,6 +573,7 @@ class Charm(Service):
                 self._look = ""
                 print("Your Muse has no picture to show; the stand-in stays.")
             return
+        self._small = picture_path(reply["response"], below=True)
         color = accent(reply["response"]["result"]["avatar"].get("chat_theme_color"))
         if color and color != self._accent:
             self._accent = color
@@ -563,6 +584,8 @@ class Charm(Service):
             face = self.window.folder / "muse.ppm"
             picture = await self._file(session, path)
             await asyncio.to_thread(write_face, picture.data, face)
+            self._key, self._key_small = board_clips.picture_key(picture.data), None
+            self._board_late = time.monotonic() + BOARD_WAIT_S
             print("Your Muse's character has a new look." if self._look else
                   "Your Muse's own picture is the character now.", flush=True)
             log.info("character: a new picture")
@@ -575,6 +598,7 @@ class Charm(Service):
                 self._drop(name)
             self.window.set(avatar_face=face)
         clips = clip_paths(reply["response"])
+        self._offered = frozenset(clips) & frozenset(board_clips.KINDS)
         for name in set(self._shown) - set(clips):
             self._drop(name)
         for name, (url, crop) in clips.items():
@@ -612,8 +636,33 @@ class Charm(Service):
         if shown:
             shown[1].unlink(missing_ok=True)
         self._shown[name] = etag, raw
+        if name in board_clips.KINDS:
+            self._videos[name] = video
+
+    async def _for_boards(self, session) -> None:
+        """Saves the animations for a charm on a real board, once the same ones were there at two looks and none is
+        missing: a new look's videos come one by one."""
+        now = self._key, tuple((name, self._shown[name][0]) for name in board_clips.KINDS if name in self._videos)
+        settled, self._board_seen = now == self._board_seen, now
+        clock = time.monotonic()
+        if (not settled or now == self._board_done or "idle" not in self._videos or clock < self._board_next or
+                (self._offered - set(self._videos) and clock < self._board_late)):
+            return
+        if self._small and not self._key_small:
+            self._key_small = board_clips.picture_key((await self._file(session, self._small)).data)
+        keys = [key for key in (self._key, self._key_small) if key]
+        try:
+            packs = await asyncio.to_thread(board_clips.make, keys, dict(self._videos))
+        except ValueError as exc:   # these never will: not made again
+            self._board_done = now
+            log.info("board animations: %s", exc)
+            return
+        saved = [await board_clips.save(session, path, pack) for path, pack in zip(board_clips.PATHS, packs)]
+        self._board_done = now
+        log.info("board animations: %s, %d KB", "saved" if any(saved) else "already there", len(packs[0]) // 1024)
 
     def _drop(self, name: str) -> None:
+        self._videos.pop(name, None)
         self.window.set(**{f"clip.{name}": "none"})
         self._shown.pop(name)[1].unlink(missing_ok=True)
         if self._kept:
