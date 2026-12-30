@@ -1375,6 +1375,9 @@ static void charm_layout(void)
     if (pressed || (s_slider_box && !lv_obj_has_flag(s_slider_box, LV_OBJ_FLAG_HIDDEN))) {
         if (s_open) s_open_at = lv_tick_get();   /* in use */
     }
+    if (muse_state_mode(NULL) == MUSE_MODE_THINKING) {
+        s_open_at = lv_tick_get() - CHARM_OPEN_MS;   /* the character at work, alone */
+    }
     s_open = !s_token || s_locked || lv_tick_elaps(s_open_at) < CHARM_OPEN_MS;
     bool title = lv_label_get_text(s_title)[0], controls = s_open && !s_locked;
     show(s_title, title && !s_listening);

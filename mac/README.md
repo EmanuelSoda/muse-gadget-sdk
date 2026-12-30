@@ -1,13 +1,21 @@
 # The charm on a Mac
 
+<p align="center">
+  <img src="../.github/images/charm/charm.webp" width="280" alt="The charm: its character alone, then the clock and controls after a tap, listening, working and answering">
+</p>
+
 A round charm for your own Muse, in a window on your Mac: the
 [M5Stack StopWatch](../esp32/devices/README.md) firmware's charm home, run in the
-simulator. It shows your Muse's own character, moving as in the Muse app. Hold it
-to talk, and the answer is spoken and shown. You can also call your Muse.
+simulator. Hold the character to talk, and the answer is spoken and shown. You
+can also call your Muse.
+
+**It shows your own Muse, not someone else's.** Once connected, it downloads your
+character's picture and animations from your Muse account, and follows the look
+you pick in the Muse app. The purple owl in these pictures is only a stand-in.
+
+![Five screens: home, after a tap, listening, answering, in a call](../.github/images/charm/screens.png)
 
 This is a community project on Meta's Muse Gadget SDK, not a Meta product.
-
-<img src="charm-home.png" width="233" alt="The charm's home, with the SDK's pixel character">
 
 ## Try it without an account
 

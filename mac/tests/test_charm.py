@@ -427,6 +427,8 @@ def test_the_real_window_records_a_held_talk(tmp_path):
 
         window.set(face="idle")
         await asyncio.sleep(1)
+        window.set(stroke="233,300;up")   # a tap brings the controls back after the turn
+        await asyncio.sleep(0.5)
         window.set(stroke="405,305")   # the green Call button, held
         await until(lambda: ("call", "1") in heard)
         window.set(stroke="up")
