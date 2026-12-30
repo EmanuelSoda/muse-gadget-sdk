@@ -157,7 +157,7 @@ def home_geom_header(out: Path) -> None:
     ink = "\n".join(re.findall(r"#define MUSE_INK_ROW\d \d+", src) +
                     re.findall(r"#define MUSE_PIXEL_MAX_PX \d+", (MUSE / "muse_pixel.h").read_text()))
     out.write_text("#pragma once\n#include <math.h>\n#include <stdbool.h>\n#include <string.h>\n" + struct + "\n" + ink +
-                   "\n#define CHARM_FACE_TOP 184\nstatic inline bool muse_charm_on(void) { return false; }\n" +
+                   "\n#define CHARM_PIXEL_TOP 184\nstatic inline bool muse_charm_on(void) { return false; }\n" +
                    func("static int clampi(") + func("static int pr(double v)") +
                    func("void muse_home_geom(int w, int h, bool round, int corner_px, muse_home_geom_t *g)"))
 

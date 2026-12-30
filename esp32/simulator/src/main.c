@@ -27,6 +27,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -36,6 +38,7 @@
 #include "mgcommands.h"
 #include "muse_board.h"
 #include "muse_call.h"
+#include "muse_charm.h"
 #include "muse_home.h"
 #include "muse_link.h"
 #include "muse_mic_ring.h"
@@ -101,6 +104,8 @@ static void usage(FILE *out, const char *argv0)
             "  developer=true|false (Developer mode)\n"
             "  avatar_face=FILE.ppm|none (the avatar face: a panel-sized picture as the\n"
             "                      firmware draws it; Settings > Watch face appears)\n"
+            "  clip.idle|talk|work|wave=W H N MS FILE (the charm home's animations: raw RGB565)\n"
+            "  accent=RRGGBB      (the charm home's color)\n"
             "  avatar_face.pick=avatar|pixel  avatar_face.size=large|small (that page's state)\n"
             "  press=NAME         (a tap on a named control: about.fw, developer, dev.switch,\n"
             "                      dev.tests, tests.vibration, vib.pulse<MS>, vib.<preset>,\n"
@@ -129,21 +134,54 @@ static void on_signal(int signum)
 
 static void render_for(uint32_t duration_ms, bool real_time)
 {
+    static uint32_t last;   /* real time: what drawing took counts too, or everything would run slow */
     uint32_t elapsed = 0;
     while (!s_quit && elapsed < duration_ms) {
         uint32_t step = duration_ms - elapsed;
         if (step > FRAME_STEP_MS) {
             step = FRAME_STEP_MS;
         }
+        if (real_time) {
+            SDL_Delay(step);
+            uint32_t now = SDL_GetTicks(), took = now - last;
+            step = last && took < 250 ? took : step;
+            last = now;
+        }
         sim_time_advance_us((int64_t)step * 1000);
         muse_call_poll();   /* the input task's part: a call no one answers */
         sim_haptics_poll(); /* the haptics engine's timer */
         lv_timer_handler();
-        if (real_time) {
-            SDL_Delay(step);
-        }
         elapsed += step;
     }
+}
+
+/* clip.NAME=W H N MS FILE: the charm home's animation, N pictures of raw RGB565 (muse_charm_clip_set). */
+static bool load_clip(const char *name, const char *value)
+{
+    static const char *const NAMES[CHARM_CLIPS] = { "idle", "talk", "work", "wave" };
+    static struct { void *at; size_t len; } loaded[CHARM_CLIPS];
+    int kind = 0, path = 0;
+    while (kind < CHARM_CLIPS && strcmp(name, NAMES[kind])) kind++;
+    charm_clip_t c;
+    if (kind == CHARM_CLIPS || sscanf(value, "%d %d %d %d %n", &c.w, &c.h, &c.n, &c.ms, &path) != 4 || !path ||
+        c.w < 2 || c.h < 2 || c.w > 4096 || c.h > 4096 || c.n < 1 || c.n > 100000 || c.ms < 1) {
+        return false;
+    }
+    size_t len = (size_t)c.w * c.h * 2 * c.n;
+    int fd = open(value + path, O_RDONLY);
+    struct stat st;
+    void *at = fd >= 0 && fstat(fd, &st) == 0 && (size_t)st.st_size == len
+                   ? mmap(NULL, len, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+    if (fd >= 0) close(fd);
+    if (at == MAP_FAILED) {
+        return false;
+    }
+    c.px = at;
+    muse_charm_clip_set(kind, &c);
+    if (loaded[kind].at) munmap(loaded[kind].at, loaded[kind].len);
+    loaded[kind].at = at;
+    loaded[kind].len = len;
+    return true;
 }
 
 static bool s_vib_updating, s_vib_turn;
@@ -905,6 +943,14 @@ static bool apply_setting(const char *key, const char *value, bool real_time)
         s_subs_ms = (int)number;
         return true;
     }
+    if (!strcmp(key, "date")) {
+        int y, m, d;
+        if (sscanf(value, "%d-%d-%d", &y, &m, &d) != 3 || y < 2000 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) {
+            return false;
+        }
+        sim_stubs_set_date(y, m, d);
+        return true;
+    }
     if (!strcmp(key, "clock")) {
         /* "10:09", "22:09/24", or "none" (never synced). */
         int hh, mm;
@@ -988,6 +1034,13 @@ static bool apply_setting(const char *key, const char *value, bool real_time)
     }
     if (!strcmp(key, "avatar_face")) {
         return sim_stubs_face_load(value);
+    }
+    if (!strncmp(key, "clip.", 5)) {
+        return load_clip(key + 5, value);
+    }
+    if (!strcmp(key, "accent")) {
+        muse_charm_accent_set((uint32_t)strtoul(value, NULL, 16));
+        return true;
     }
     if (!strcmp(key, "avatar_face.pick") && (!strcmp(value, "avatar") || !strcmp(value, "pixel"))) {
         muse_link_face_pick(value[0] == 'a');

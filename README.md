@@ -23,6 +23,12 @@ limitations under the License.
   </picture>
 </p>
 
+> [!NOTE]
+> This fork adds **[a round charm for your own Muse, on your Mac](mac/README.md)**:
+> your Muse's character, moving, that you hold to talk to. Try it without an
+> account with `mac/run.sh --demo`. The rest is
+> [Meta's Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk).
+
 Muse gadgets are open source devices you build yourself. Program an
 off-the-shelf ESP32 board or set up a Raspberry Pi with our device SDKs, then
 connect Muse to your displays, buttons, sensors, actuators, and whatever else

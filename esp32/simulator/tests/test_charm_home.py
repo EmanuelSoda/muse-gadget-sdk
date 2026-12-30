@@ -12,9 +12,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The charm home (MUSE_SIM_UI=charm) as the StopWatch shows it: the rim
-controls, the account's picture cut from its background, and the red mic ring
-wherever the listening meter isn't on show."""
+"""The charm home (MUSE_SIM_UI=charm) as the StopWatch shows it: the character
+alone, the rim controls for a while after a tap, the account's picture cut from
+its background, its animations, and the red mic ring wherever the sound wave
+isn't on show."""
 
 import os
 import subprocess
@@ -28,7 +29,8 @@ YELLOW, BLUE, RED, GREEN = (0xFF, 0xC8, 0x3D), (0x5A, 0xAE, 0xFF), (0xF0, 0x52, 
 FIGURE = (150, 60, 200)
 BASE = "clock=10:24\nbattery=82\nusb=false\nwifi=connected\nble=connected\npaired=true\nlink=online\n"
 # On the bands, beside their icons.
-TALK, SPEAKER, CALL, TOP = (50, 155), (416, 155), (400, 341), (233, 9)
+TALK, SPEAKER, CALL, WAVE, MIC = (50, 155), (416, 155), (400, 341), (420, 108), (438, 178)
+ALONE = "advance=7000\n"   # the controls are gone
 RING = (233, 463)
 
 
@@ -68,18 +70,36 @@ def main():
             near(at(TALK), YELLOW, "Talk")
             near(at(SPEAKER), BLUE, "Speaker")
             near(at(CALL), GREEN, "Call")
-            near(at((233, 300)), FIGURE, "the character")
-            near(at((233, 190)), FIGURE, "the character's top")
-            near(at((90, 300)), (0, 0, 0), "its background")
+            near(at((233, 400)), FIGURE, "the character")
+            near(at((60, 400)), (0, 0, 0), "its background")
+            at = render(folder, face + ALONE)
+            for what, place in (("Talk", TALK), ("Speaker", SPEAKER), ("Call", (425, 290))):
+                near(at(place), (0, 0, 0), f"{what} at rest")
+            near(at((233, 130)), FIGURE, "the character's top, at rest")
+            at = render(folder, face + ALONE + "tap=233,300\n")
+            near(at(TALK), YELLOW, "Talk after a tap")
         at = render(folder, face + "advance=500\nspeaker=false\n")
         near(at(SPEAKER), RED, "Speaker, muted")
         at = render(folder, face + "face=speaking\ncaption=Rain until four.\n")
         near(at(TALK), (0, 0, 0), "Talk under a reply")
-        near(at((233, 330)), FIGURE, "the character under a reply")
+        near(at((233, 400)), FIGURE, "the character under a reply")
+        near(at((233, 200)), (0, 0, 0), "the reply's page, under its last line")
         at = render(folder, face + "face=listening\nlevel=0\nring=true\n")
-        near(at(TOP), YELLOW, "the listening meter")
+        near(at(WAVE), BLUE, "the sound wave")
+        near(at(MIC), BLUE, "the microphone")
+        near(at(TALK), (0, 0, 0), "Talk while listening")
+        at = render(folder, face + ALONE + "accent=20c040\ncall=asked\ncall=live\nadvance=1500\n")
+        near(at(WAVE), (0x20, 0xC0, 0x40), "the sound wave in a call, in the Muse's color")
         ring = at(RING)
         assert not (ring[0] > 180 and ring[1] < 90), f"the meter and the red ring both: {ring}"
+        # Two pictures, a second each: the character plays them, and works in its own.
+        clip, work = folder / "clip.rgb565", folder / "work.rgb565"
+        clip.write_bytes(b"\x00\xf8" * 10000 + b"\xe0\x07" * 10000)
+        work.write_bytes(b"\x1f\x00" * 10000)
+        clips = f"clip.idle=100 100 2 1000 {clip}\nclip.work=100 100 1 1000 {work}\n"
+        seen = {render(folder, face + clips + f"advance={ms}\n")((233, 440)) for ms in (100, 600, 1100, 1600)}
+        assert len(seen) > 1 and FIGURE not in seen, f"the animation doesn't play: {seen}"
+        near(render(folder, face + clips + "face=thinking\nadvance=600\n")((233, 440)), (0, 0, 255), "at work")
         # No meter on these: the ring says the mic is on.
         for what, scenario in (("locked", "passcode=1234\npasslock=true\nadvance=900\nface=listening\nring=true\n"),
                                ("idle", "ring=true\n"),

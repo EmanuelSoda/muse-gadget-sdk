@@ -115,6 +115,8 @@ void muse_home_set_listening(bool on);
  * controls wait for a tap's lift there, else they come up at the
  * touch-down). LVGL task. */
 bool muse_home_talk_at(int x, int y);
+/* The charm home has words or controls up: the character makes room. */
+bool muse_home_charm_open(void);
 
 /* A hold on the screen is past the threshold: the face doesn't slide. */
 bool muse_home_holding(void);

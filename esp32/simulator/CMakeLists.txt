@@ -16,6 +16,11 @@ cmake_minimum_required(VERSION 3.24)
 
 project(muse_ui_simulator VERSION 0.1.0 LANGUAGES C)
 
+# Drawn in software: without optimization the window lags.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+endif()
+
 # LVGL 9.6 deprecates the generic flag calls (lv_obj_add_flag and the rest) in
 # favour of per-flag setters, which the UI hasn't moved to yet: keep those
 # warnings visible without failing -Werror builds until it does.
@@ -274,6 +279,7 @@ target_sources(muse_simulator PRIVATE
     "${MUSE_COMPONENT_DIR}/muse_turn_dot.c"
     "${MUSE_COMPONENT_DIR}/muse_home.c"
     "${MUSE_COMPONENT_DIR}/muse_charm.c"
+    "${MUSE_COMPONENT_DIR}/fonts/muse_font_tag_18.c"
     "${MUSE_COMPONENT_DIR}/muse_status_conn.c"
     "${MUSE_COMPONENT_DIR}/muse_icons.c"
     "${MUSE_COMPONENT_DIR}/muse_type.c"
@@ -820,6 +826,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
         "${MUSE_COMPONENT_DIR}/muse_icons.c"
         "${MUSE_COMPONENT_DIR}/muse_home.c"
         "${MUSE_COMPONENT_DIR}/muse_charm.c"
+        "${MUSE_COMPONENT_DIR}/fonts/muse_font_tag_18.c"
         "${MUSE_COMPONENT_DIR}/../muse_gadget_ble/haptics/mg_haptics.c"
         "${MUSE_COMPONENT_DIR}/../muse_gadget_ble/haptics/mg_haptic_test.c"
     )

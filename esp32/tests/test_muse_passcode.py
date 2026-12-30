@@ -323,7 +323,7 @@ class Wiring(unittest.TestCase):
         self.has("if (s_image_dsc.data && !image_held_off()) {", ui)                        # no drawn files
         self.has("!call && !locked;", ui)                             # no swipes to Status / Settings
         home = read("muse_home.c")
-        self.has("lv_obj_t *const objs[] = {\n        s_spk,\n#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL\n        s_call,\n"
+        self.has("lv_obj_t *const objs[] = {\n        s_talk,\n        s_spk,\n#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL\n        s_call,\n"
                  "#endif\n        s_hold,\n    };", home)   # no buttons (Call only with Live call)
         self.has("!(s_locked && s_caption_turn)", home)
 

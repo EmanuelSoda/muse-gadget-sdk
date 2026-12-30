@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import array
 import asyncio
+import colorsys
 import contextlib
 import getpass
 import io
@@ -57,21 +58,23 @@ from musegadget.ble_setup import BluetoothUnavailable  # noqa: E402
 from musegadget.link_client import DeviceDescription, LinkSession, Outcome  # noqa: E402
 from musegadget.muse_turn import MuseTurn  # noqa: E402
 from musegadget.service import Service, send_and_wait  # noqa: E402
+from musegadget.streaming import HTTPStatusError  # noqa: E402
 from musegadget.voice_audio import LiveAudio  # noqa: E402
 from musegadget.voice_call import (  # noqa: E402
-    TRANSPORT_READY_TIMEOUT_S, TranscriptDone, VoiceCall)
+    TRANSPORT_READY_TIMEOUT_S, TranscriptDone, VoiceCall, pcm_rms)
 
 log = logging.getLogger("charm")
 
 TOKEN_PAGE = "https://gadgets.muse.ai/settings/sdk-tokens"
 PANEL = 466
 ANSWER_WAIT_S = 180
-PAGE_CHARS = 72          # what the reply page shows at once
+PAGE_CHARS = 48          # what the reply page shows at once
 CALL_IDLE_S = 60         # a call nobody speaks in ends
 CALL_MAX_S = 30 * 60
 READ_S_PER_CHAR = 0.06   # a page without speech stays this long
 TICK_S = 0.05
 MAX_PICTURE_BYTES = 8 * 1024 * 1024
+CLIP_PX, CLIP_FPS = 400, 24   # the animations' size, as the home shows them, and speed
 IDENTITY_PATH = "/api/gadget/identity"
 GUIDE = """# Charm preview
 
@@ -307,6 +310,47 @@ def picture_path(identity_reply: object) -> str | None:
     return url
 
 
+def clip_paths(identity_reply: dict) -> dict[str, tuple[str, str]]:
+    """The Muse's own videos of its character, by the window's name for them, each with ffmpeg's
+    crop.
+    Only paths on the Gadget API are taken."""
+    avatar = identity_reply["result"]["avatar"]
+    videos = avatar.get("video_variants")
+    videos = videos if isinstance(videos, dict) else {}
+    call = avatar.get("call_idle_videos")
+    found = {}
+    for name, urls in (("idle", videos.get("idle")), ("talk", call), ("work", videos.get("working")),
+                       ("wave", videos.get("waking"))):
+        url = urls.get("dark") if isinstance(urls, dict) else None
+        if isinstance(url, str) and re.fullmatch(r"/api/gadget/[!-~]{1,370}", url):
+            # The call's is tall: its top four fifths, in a square.
+            found[name] = url, "crop=iw:min(ih\\,iw*1.35):0:0,pad=ih:ih:(ow-iw)/2" if urls is call else "null"
+    return found
+
+
+def write_clip(video: bytes, crop: str, path: Path) -> int:
+    """The video as the raw pictures the window plays; how many."""
+    import imageio_ffmpeg
+    source = path.with_suffix(".mp4")
+    source.write_bytes(video)
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file",
+                    "-f", "mp4", "-i", str(source), "-t", "12", "-an", "-vf",
+                    f"{crop},fps={CLIP_FPS},scale={CLIP_PX}:{CLIP_PX}:flags=lanczos", "-pix_fmt", "rgb565le",
+                    "-f", "rawvideo", str(path)], check=True, capture_output=True, timeout=60)
+    source.unlink()
+    return path.stat().st_size // (CLIP_PX * CLIP_PX * 2)
+
+
+def accent(theme: object) -> str | None:
+    """The Muse's chat color, strong enough to carry white signs."""
+    if not isinstance(theme, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", theme):
+        return None
+    hue, strength, _ = colorsys.rgb_to_hsv(*(int(theme[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+    if strength < 0.05:
+        return None   # a gray
+    return "".join(f"{round(v * 255):02x}" for v in colorsys.hsv_to_rgb(hue, 0.68, 0.92))
+
+
 def write_face(picture: bytes, path: Path) -> None:
     """The picture as the panel-sized file the window takes."""
     from PIL import Image
@@ -356,6 +400,7 @@ class Charm(Service):
     _call_task = None
     _vm = None
     _sound = True
+    _clips = 0
 
     async def serve(self, session, vm, stop) -> Outcome:
         self._vm = vm
@@ -387,6 +432,28 @@ class Charm(Service):
         if not path:
             print(f"Your Muse has no picture to show (HTTP {reply['status']}); the stand-in stays.")
             return
+        color = accent(reply["response"]["result"]["avatar"].get("chat_theme_color"))
+        if color:
+            self.window.set(accent=color)
+        face = self.window.folder / "muse.ppm"
+        await asyncio.to_thread(write_face, await self._file(session, path), face)
+        self.window.set(avatar_face=face)
+        print("Your Muse's own picture is the character now.")
+        try:
+            await self._animations(session, clip_paths(reply["response"]))
+        except Exception as exc:  # noqa: BLE001 - the still picture moves instead
+            print(f"Couldn't get your Muse's animations ({type(exc).__name__}).")
+
+    async def _animations(self, session, clips: dict) -> None:
+        for name, (url, crop) in clips.items():
+            self._clips += 1   # a new file each time: the window still plays the last one
+            raw = self.window.folder / f"{name}{self._clips}.rgb565"
+            count = await asyncio.to_thread(write_clip, await self._file(session, url), crop, raw)
+            self.window.set(**{f"clip.{name}": f"{CLIP_PX} {CLIP_PX} {count} {round(1000 / CLIP_FPS)} {raw}"})
+        if clips:
+            print("...and it moves as in the Muse app.", flush=True)
+
+    async def _file(self, session, path: str) -> bytes:
         data = bytearray()
         async with session.stream_http("GET", path, service="gadget",
                                        max_buffer_bytes=MAX_PICTURE_BYTES) as stream:
@@ -395,11 +462,8 @@ class Charm(Service):
             async for chunk in stream:
                 data += chunk
                 if len(data) > MAX_PICTURE_BYTES:
-                    raise ValueError("the picture is too large")
-        face = self.window.folder / "muse.ppm"
-        await asyncio.to_thread(write_face, bytes(data), face)
-        self.window.set(avatar_face=face)
-        print("Your Muse's own picture is the character now.")
+                    raise ValueError("the file is too large")
+        return bytes(data)
 
     async def run_window(self) -> None:
         """The window's events, until it closes."""
@@ -491,7 +555,7 @@ class Charm(Service):
             self.window.set(call="ended")
             raise
         except Exception as exc:  # noqa: BLE001 - a call failing leaves the charm usable
-            log.info("call failed: %s", type(exc).__name__)
+            log.info("call failed: %s", exc if isinstance(exc, HTTPStatusError) else type(exc).__name__)
             print(f"The call failed: {type(exc).__name__}: {exc}", flush=True)
             self.window.set(call="failed")
         finally:
@@ -502,9 +566,19 @@ class Charm(Service):
         charm = self
 
         class Audio(LiveAudio):
+            async def frames(self):
+                async for pcm in super().frames():
+                    charm._heard(pcm)
+                    yield pcm
+
             def write(self, pcm: bytes) -> int:   # the Speaker control mutes a call too
+                charm._heard(pcm)
                 return super().write(pcm if charm._sound else bytes(len(pcm)))
         return Audio()
+
+    def _heard(self, pcm: bytes) -> None:
+        """Either voice in a call moves the sound wave."""
+        self.window.set(level=f"{min(1.0, pcm_rms(pcm) / 5000):.2f}")
 
     def _call_session(self) -> LinkSession:
         pairing = config.pairing_state()[1] or {}
@@ -604,7 +678,7 @@ async def run_charm(window: Window, face: Path | None) -> None:
                   guide=GUIDE)
     charm.window = window
     await window.open()
-    window.set(clock=time.strftime("%H:%M"), battery=100, usb=False, wifi="connected", ble="connected",
+    window.set(date=time.strftime("%Y-%m-%d"), clock=time.strftime("%H:%M"), battery=100, usb=False, wifi="connected", ble="connected",
                paired=True, link="connecting")
     if face:
         window.set(avatar_face=face)
@@ -624,7 +698,7 @@ async def run_charm(window: Window, face: Path | None) -> None:
     async def clock() -> None:
         while True:
             await asyncio.sleep(20)
-            window.set(clock=time.strftime("%H:%M"))
+            window.set(date=time.strftime("%Y-%m-%d"), clock=time.strftime("%H:%M"))
 
     ticking, screen = asyncio.ensure_future(clock()), asyncio.ensure_future(charm.run_window())
     try:
@@ -635,10 +709,25 @@ async def run_charm(window: Window, face: Path | None) -> None:
         await window.close()
 
 
+def demo(simulator: Path, face: Path | None) -> int:
+    """The window alone: nothing is sent anywhere."""
+    with tempfile.TemporaryDirectory() as folder:
+        scenario = Path(folder) / "home.txt"
+        lines = [time.strftime("date=%Y-%m-%d"), time.strftime("clock=%H:%M"), "battery=82", "usb=false",
+                 "wifi=connected", "ble=connected", "paired=true", "link=online"]
+        if face:
+            lines += [f"avatar_face={face}", "avatar_face.pick=avatar"]
+        scenario.write_text("\n".join(lines) + "\n")
+        print("Hold Space or the character to talk; a tap shows the clock and the controls. Esc quits.")
+        env = {**os.environ, "MUSE_SIM_DEMO": "1", "MUSE_SIM_BOARD": "stopwatch", "MUSE_SIM_UI": "charm"}
+        return subprocess.run([str(simulator), "--scenario", str(scenario)], env=env).returncode
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--simulator", type=Path, default=REPO / "esp32/simulator/build/muse_simulator")
-    parser.add_argument("--face", type=Path, help="a 466x466 P6 stand-in until your Muse's picture arrives")
+    parser.add_argument("--face", type=Path, help="a picture to show until your Muse's own arrives")
+    parser.add_argument("--demo", action="store_true", help="just the window, with a pretend answer; no account")
     parser.add_argument("--forget", action="store_true", help="forget the pairing and the SDK token on this Mac")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
@@ -659,10 +748,15 @@ def main() -> int:
         return 0
     signal.signal(signal.SIGTSTP, signal.default_int_handler)   # Ctrl-Z quits too: paused, it couldn't answer
     try:
-        if not pair_if_needed():
-            return 1
         with tempfile.TemporaryDirectory() as folder:
-            asyncio.run(run_charm(Window([str(args.simulator)], Path(folder)), args.face))
+            face = Path(folder) / "face.ppm" if args.face else None
+            if face:
+                write_face(args.face.read_bytes(), face)
+            if args.demo:
+                return demo(args.simulator, face)
+            if not pair_if_needed():
+                return 1
+            asyncio.run(run_charm(Window([str(args.simulator)], Path(folder)), face))
     except (BluetoothUnavailable, tls.TrustStoreError) as exc:
         print(exc)
         return 1

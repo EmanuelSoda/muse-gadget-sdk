@@ -99,6 +99,10 @@ static lv_obj_t *s_state;     /* not set up: "Open Muse app" */
 /* The charm home (muse_charm.h): Talk is a control too, and one title stands in for the clock when there's news. */
 static lv_obj_t *s_talk, *s_title, *s_top;
 static bool s_listening;      /* the listening meter has the top: no text or Call under it */
+static uint32_t s_open_at;    /* the last tap: the clock and the controls show a while */
+static bool s_open;
+#define CHARM_OPEN_MS 6000
+static void charm_layout(void);
 #define SOUND_OFF_MS 3000     /* "Sound off" holds the title this long */
 static bool s_token = true;   /* a device token is stored (the last tick's) */
 
@@ -210,13 +214,13 @@ void muse_home_geom(int w, int h, bool round, int corner_px, muse_home_geom_t *g
     g->button_y = g->muse_y;
     g->button_x = pr(dx);
     if (muse_charm_on()) {
-        /* The clock between the rim controls, the character from CHARM_FACE_TOP down. */
+        /* A tap's clock between the rim controls, the built-in character from CHARM_PIXEL_TOP down. */
         g->time_top = 62;
         g->date_top = 128;
         g->date_caps = 16;
         g->muse_px = 256;
-        g->muse_y = CHARM_FACE_TOP + 8 + g->muse_px / 2 - MUSE_INK_ROW0 * g->muse_px / 64 - h / 2;
-        g->hold_d = 230;
+        g->muse_y = CHARM_PIXEL_TOP + 8 + g->muse_px / 2 - MUSE_INK_ROW0 * g->muse_px / 64 - h / 2;
+        g->hold_d = 300;
     }
 }
 
@@ -535,6 +539,7 @@ static void happy_tap(void)
         return;
     }
     muse_state_make_happy();
+    s_open_at = lv_tick_get();
     if (!s_talks && muse_link_token_stored()) {
         muse_state_set_caption("Open Muse app");   /* set up, the app not ready (not set up: the home says so) */
     }
@@ -615,6 +620,7 @@ static void on_hold(lv_event_t *e)
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
         if (code == LV_EVENT_RELEASED && s_press.down && !s_press.cancelled && !s_press.talking) {
+            s_open_at = lv_tick_get();
             muse_input_note_touch_tap();   /* before the release goes out: the voice task bounces */
         }
         hold_release();
@@ -1019,6 +1025,7 @@ void muse_home_build(lv_obj_t *face, const muse_home_geom_t *g)
 
     s_talk = s_title = s_top = NULL;
     s_listening = false;
+    s_open_at = lv_tick_get();   /* shown at first, to be known */
     if (muse_charm_on()) {
         s_top = lv_obj_create(s_root);   /* the top row as one, to hide while it has no news (charm_tick) */
         lv_obj_remove_style_all(s_top);
@@ -1281,16 +1288,11 @@ void muse_home_set_listening(bool on)
         return;
     }
     s_listening = on;
-    lv_obj_set_flag(s_time, LV_OBJ_FLAG_HIDDEN, on || lv_label_get_text(s_title)[0]);
-    lv_obj_set_flag(s_line, LV_OBJ_FLAG_HIDDEN, on);
-    lv_obj_set_flag(s_title, LV_OBJ_FLAG_HIDDEN, on);
     /* Clear, not hidden: the finger holding Talk may be on it, and hiding it would let go. */
     lv_opa_t opa = on ? LV_OPA_TRANSP : LV_OPA_COVER;
     if (s_talk) lv_obj_set_style_opa(s_talk, opa, 0);
     if (s_spk) lv_obj_set_style_opa(s_spk, opa, 0);
-#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
-    if (s_call) lv_obj_set_flag(s_call, LV_OBJ_FLAG_HIDDEN, on || s_locked);
-#endif
+    charm_layout();
 }
 
 int muse_home_line_y(void)
@@ -1353,22 +1355,43 @@ static void charm_text(const char *title, const char *line)
         /* Centered on the clock and date's rows; over a line, down onto it. */
         lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, line[0] ? s_g.date_top - 8 - tall : 104 - tall / 2);
     }
-    bool hide = title[0] || s_listening;
-    if (hide != lv_obj_has_flag(s_time, LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_set_flag(s_time, LV_OBJ_FLAG_HIDDEN, hide);
-    }
     set_label(s_line, line);
 }
 
-/* The top row only with news: a low or charging battery, or a link that isn't up. */
-static void charm_top(bool token)
+static void show(lv_obj_t *obj, bool on)
 {
-    muse_power_t p = muse_state_power();
-    bool low = p.battery_pct >= 0 && p.battery_pct <= LOW_BATTERY_WARN;
-    bool news = low || p.usb || s_bt_state == TOP_FLASH || s_wifi_state == TOP_FLASH || !token;
-    if (news == lv_obj_has_flag(s_top, LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_set_flag(s_top, LV_OBJ_FLAG_HIDDEN, !news);
+    if (obj && on == lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_set_flag(obj, LV_OBJ_FLAG_HIDDEN, !on);
     }
+}
+
+/* What the charm home shows around the character: all of it for a while after a tap, and any news by itself. */
+static void charm_layout(void)
+{
+    bool pressed = s_press.down;
+#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+    pressed = pressed || s_call_press.down;
+#endif
+    if (pressed || (s_slider_box && !lv_obj_has_flag(s_slider_box, LV_OBJ_FLAG_HIDDEN))) {
+        if (s_open) s_open_at = lv_tick_get();   /* in use */
+    }
+    s_open = !s_token || s_locked || lv_tick_elaps(s_open_at) < CHARM_OPEN_MS;
+    bool title = lv_label_get_text(s_title)[0], controls = s_open && !s_locked;
+    show(s_title, title && !s_listening);
+    show(s_time, s_open && !title && !s_listening);
+    show(s_line, (s_open || title) && !s_listening);
+    muse_power_t p = muse_state_power();
+    show(s_top, !s_listening && (s_open || (p.battery_pct >= 0 && p.battery_pct <= LOW_BATTERY_WARN)));
+    show(s_talk, controls);
+    show(s_spk, controls);
+#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+    show(s_call, controls && !s_listening);
+#endif
+}
+
+bool muse_home_charm_open(void)
+{
+    return s_title && (s_open || lv_label_get_text(s_title)[0]);
 }
 
 void muse_home_tick(const muse_home_state_t *st)
@@ -1464,7 +1487,6 @@ void muse_home_tick(const muse_home_state_t *st)
         if (!st->token && st->name) {
             id = !strncmp(st->name, "MuseGadget-", 11) ? st->name + 11 : st->name;
         }
-        charm_top(st->token);
         if (line == s_caption) {
             charm_text(s_caption, "");
         } else if (off_at && lv_tick_diff(now, off_at) < SOUND_OFF_MS) {
@@ -1474,6 +1496,7 @@ void muse_home_tick(const muse_home_state_t *st)
         } else {
             charm_text(line == date ? "" : line, line == date ? date : "");
         }
+        charm_layout();
     } else {
         fit_label(s_line, line, s_line_caps_top);
     }

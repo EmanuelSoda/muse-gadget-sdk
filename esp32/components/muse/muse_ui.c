@@ -1857,24 +1857,6 @@ static const char *caption_label_tail(const char *text)
 
 static void update_control_hints(muse_mode_t mode);
 
-/* The charm home's picture sinks to make room for a reply, and comes back. */
-static void sink_face_t(void *obj, int32_t y)
-{
-    lv_obj_align(obj, LV_ALIGN_CENTER, 0, y);
-}
-
-static void sink_face(int y)
-{
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, s_face_bg);
-    lv_anim_set_exec_cb(&a, sink_face_t);
-    lv_anim_set_values(&a, lv_obj_get_style_y(s_face_bg, 0), y);
-    lv_anim_set_duration(&a, ANSWER_MS);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_start(&a);
-}
-
 /* Switches to answer layout `which`, or back to the usual one for -1. */
 static void set_answer(int which)
 {
@@ -1900,9 +1882,6 @@ static void set_answer(int which)
     }
     s_face_bg_reply = l != NULL;   /* a reply's text reads on black, not over the picture */
     face_bg_visibility();
-    if (muse_charm_on()) {
-        sink_face(l ? CHARM_REPLY_DROP : 0);
-    }
     if (l) {
         lv_obj_set_style_transform_scale_x(s_reply_lbl, l->scale * 256, 0);
         lv_obj_set_style_transform_scale_y(s_reply_lbl, l->scale * 256, 0);
@@ -2482,7 +2461,7 @@ static void build_answer(lv_obj_t *face, int ring_in)
     if (muse_charm_on()) {
         /* Pixel Muse small at the bottom, as the picture is. */
         l->px = MUSE_PX_W * 2;
-        l->y = CHARM_FACE_TOP + CHARM_REPLY_DROP + 14 + l->px / 2 - s_h / 2;
+        l->y = CHARM_PIXEL_TOP + CHARM_REPLY_DROP + 14 + l->px / 2 - s_h / 2;
     }
     s_read_top = read_top_under(spk_y);
     layout_read(muse_settings_text_size());
@@ -4804,7 +4783,8 @@ static void update_status(muse_mode_t mode, float now)
             view.stale = true;   /* a page wrapped for the old layout is wrapped again */
 #endif
         }
-        if ((mode == MUSE_MODE_THINKING || mode == MUSE_MODE_SPEAKING) && !muse_passcode_ui_locked_face()) {
+        bool wordless = muse_charm_on() && mode == MUSE_MODE_THINKING && !caption[0];   /* the character stays large */
+        if ((mode == MUSE_MODE_THINKING || mode == MUSE_MODE_SPEAKING) && !wordless && !muse_passcode_ui_locked_face()) {
             answer = layout;   /* no reply text on the locked face */
         }
 #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
@@ -4944,12 +4924,21 @@ static void charm_turn(muse_mode_t mode)
     }
     char name[48];
     muse_link_face_label(name, sizeof(name));
-    muse_charm_turn_tick(other ? MUSE_MODE_IDLE : mode, s_level,
-                         s_reply_lbl && !lv_obj_has_flag(s_reply_lbl, LV_OBJ_FLAG_HIDDEN), name);
+    bool page = s_reply_lbl && !lv_obj_has_flag(s_reply_lbl, LV_OBJ_FLAG_HIDDEN);
+    /* In a call, on the face: the sound wave for as long as it lasts, for either voice. */
+    bool call = false;
+#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+    call = !page && !muse_passcode_ui_locked_face() && muse_call_phase(NULL) == MUSE_CALL_LIVE;
+#endif
+    muse_charm_turn_tick(call ? MUSE_MODE_LISTENING : other ? MUSE_MODE_IDLE : mode, s_level, page, name);
     muse_home_set_listening(muse_charm_listening());
     if (face_bg_up() && !muse_passcode_ui_covering()) {
         bool waiting = mode == MUSE_MODE_SPEAKING && muse_voice_reply_waiting();   /* a reply to come isn't speech */
-        muse_charm_live_tick(s_face_bg, s_face_bg_buf, waiting ? MUSE_MODE_IDLE : mode, s_level, muse_state_happiness());
+        charm_place_t place = page ? CHARM_AT_REPLY : muse_charm_listening() ? CHARM_AT_TALK
+                              : muse_home_charm_open() ? CHARM_AT_CONTROLS : CHARM_AT_REST;
+        muse_charm_live_tick(s_face_bg, s_face_bg_buf,
+                             call && mode != MUSE_MODE_SPEAKING ? MUSE_MODE_LISTENING : waiting ? MUSE_MODE_IDLE : mode,
+                             place, s_level, muse_state_happiness());
     }
 }
 

@@ -13,10 +13,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Builds what the Mac charm needs and starts it (README.md). Arguments go to charm.py.
+# Installs and builds what the Mac charm needs, all inside this repository, and starts it (README.md).
+# Arguments go to charm.py: --demo opens it without an account.
 set -e
 here=${0:A:h}
 sim=$here/../esp32/simulator
+if ! xcode-select -p >/dev/null 2>&1; then
+    echo "This needs Apple's command line tools. Run: xcode-select --install"
+    exit 1
+fi
+venv=$here/build/venv
+if [[ ! -f $venv/ready || $here/requirements.txt -nt $venv/ready ]]; then
+    echo "Setting up. The first time takes a few minutes."
+    python3 -m venv $venv
+    $venv/bin/python3 -m pip install --quiet --upgrade pip
+    $venv/bin/python3 -m pip install --quiet -r $here/requirements.txt
+    touch $venv/ready
+fi
+export PATH=$venv/bin:$PATH
 app="$here/build/Charm Bluetooth.app/Contents"
 helper=$app/MacOS/ble_peripheral
 if [[ ! -x $helper || $here/ble_peripheral.swift -nt $helper || $here/Info.plist -nt $helper ]]; then
@@ -25,6 +39,9 @@ if [[ ! -x $helper || $here/ble_peripheral.swift -nt $helper || $here/Info.plist
     swiftc -O $here/ble_peripheral.swift -o $helper
     codesign --force --sign - ${app:h}
 fi
-[[ -f $sim/build/build.ninja ]] || cmake -S $sim -B $sim/build -G Ninja
+# An older build directory may be an unoptimized one, which lags.
+if [[ ! -f $sim/build/build.ninja ]] || ! grep -q "^CMAKE_BUILD_TYPE:STRING=." $sim/build/CMakeCache.txt; then
+    cmake -S $sim -B $sim/build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo >/dev/null
+fi
 cmake --build $sim/build --target muse_simulator | tail -1
 exec python3 $here/charm.py "$@"

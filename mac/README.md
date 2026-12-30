@@ -1,26 +1,40 @@
 # The charm on a Mac
 
-Opens the simulator's charm window as a gadget of your own Muse, so you can
-talk to it before flashing a board. `charm.py` pairs the Mac with the Muse app
-the way the [Linux client](../linux/README.md) does, over the Mac's own
-Bluetooth, and shows your Muse's picture, hears you while you hold Talk, and
-plays the answer.
+A round charm for your own Muse, in a window on your Mac: the
+[M5Stack StopWatch](../esp32/devices/README.md) firmware's charm home, run in the
+simulator. It shows your Muse's own character, moving as in the Muse app. Hold it
+to talk, and the answer is spoken and shown. You can also call your Muse.
 
-Muse gets no commands on the Mac: this gadget registers only its usage guide,
-so Muse can't run anything or read files here.
+This is a community project on Meta's Muse Gadget SDK, not a Meta product.
 
-## What you need
+<img src="charm-home.png" width="233" alt="The charm's home, with the SDK's pixel character">
 
-- macOS with Xcode's command line tools, CMake and Ninja.
-- Python 3.9 or later with `cryptography`, `Pillow` and the packages in
-  `linux/src/musegadget/data/requirements.lock`.
-- An SDK token from [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens)
-  and the Muse app on your phone.
-
-## Run it
+## Try it without an account
 
 ```sh
-mac/run.sh
+git clone https://github.com/EmanuelSoda/muse-gadget-sdk.git
+```
+
+```sh
+muse-gadget-sdk/mac/run.sh --demo
+```
+
+It opens the window with the SDK's pixel character and a pretend answer; nothing
+is sent anywhere. `--face picture.png` shows a character of your own: a picture
+with a plain or transparent background works best.
+
+You need a Mac with Python 3.9 or later and Apple's command line tools
+(`xcode-select --install`). The first run installs everything else inside this
+folder, in `mac/build` and `esp32/simulator/build`, and takes a few minutes.
+
+## Connect your Muse
+
+You need the Muse app on your phone, and your own SDK token from
+[gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens). A token is a
+password: never put it in a file here, an issue or a screenshot.
+
+```sh
+muse-gadget-sdk/mac/run.sh
 ```
 
 Run it from Terminal. The first run asks for the SDK token (hidden as you paste
@@ -28,14 +42,31 @@ it), then opens pairing for 10 minutes and prints the steps for the phone.
 macOS asks to let Charm preview use Bluetooth, and later the terminal app the
 microphone.
 
-In the window, hold Space or the character to talk. Hold the green Call button
-for a live call, and press End call to finish; calls need `sounddevice`
-(`pip install "sounddevice>=0.5,<1"`). Text typed in the terminal
-is sent as a message. Messages go to your main Muse chat.
+| Do this | For |
+|---|---|
+| Hold Space, or the character | Talking; let go to send |
+| Click the character | The clock, Talk, Speaker and Call, for a few seconds |
+| Hold the green Call button | A live call; End call finishes it |
+| Type in the terminal | Sending a message as text |
+| Esc | Quitting |
+
+Messages go to your main Muse chat. Muse gets no commands on the Mac: this
+gadget registers only its usage guide, so Muse can't run anything or read files
+here.
 
 The pairing and the token are kept in `~/Library/Application Support/Muse Charm`,
-readable only by you. `mac/run.sh --forget` removes them; remove the device in
-the Muse app too.
+readable only by you, never in this folder. `mac/run.sh --forget` removes them;
+remove the device in the Muse app too. Your character's picture and videos come
+from your account each time, and are deleted when the window closes. A log of
+the connection's steps, without the token or anything said, is in
+`~/Library/Logs/Muse Charm.log`.
+
+## How it works
+
+`charm.py` pairs the Mac with the Muse app the way the
+[Linux client](../linux/README.md) does, over the Mac's own Bluetooth
+(`ble_peripheral.swift`), and drives the simulator's window. The screens are the
+firmware's, in `esp32/components/muse/muse_charm.c` and `muse_home.c`.
 
 ## Limits
 
@@ -46,9 +77,12 @@ the Muse app too.
 - In a call the microphone is shut while Muse talks, so its voice isn't heard as
   yours: wait for it to finish. A call ends after a minute without speech, or
   after 30 minutes. It has no video.
+- On the StopWatch itself the character is the still picture, leaning and
+  bobbing: the animations play only on the Mac for now.
 
 ## Tests
 
 ```sh
-python3 -m pytest mac/tests
+mac/build/venv/bin/python3 -m pip install pytest
+mac/build/venv/bin/python3 -m pytest mac/tests
 ```

@@ -16,10 +16,10 @@
 
 /*
  * The charm home: another look for the v1.0 home on a 466 px round panel (the
- * StopWatch). Text at the top, the character at the bottom, and thick colored
- * controls that follow the rim beside the keys they stand for. During a turn
- * the Talk control grows into a level meter (listening), a short arc runs
- * round the rim (thinking), and the reply reads above the character.
+ * StopWatch). At rest it is the character alone, large. A tap brings the clock
+ * and thick colored controls that follow the rim beside the keys they stand
+ * for, and it makes room for them. While it listens, a sound wave and a
+ * microphone sit at the top right; a reply reads above it, under a small tag.
  *
  * CONFIG_MUSE_UI_CHARM in firmware; MUSE_SIM_UI=charm in the simulator, which
  * has every board in one program. muse_home.c and muse_ui.c ask
@@ -48,18 +48,21 @@ extern "C" {
 #define CHARM_BLUE   0x5aaeff
 #define CHARM_GREEN  0x35c77b
 #define CHARM_RED    0xf0525a
+#define CHARM_LIVE   0xe5532d
 #define CHARM_OFF    0x3a3a42
 #define CHARM_INK    0x1a1204   /* icons on the controls */
 #define CHARM_TEXT   0xffffff
 #define CHARM_DIM    0xb9bac6
 
 /* Rows on the 466 px panel. */
-#define CHARM_FACE_W     250   /* the character's width */
-#define CHARM_FACE_TOP   184   /* ...and its top, at rest */
-#define CHARM_REPLY_DROP 112   /* how far it sinks while a reply shows */
-#define CHARM_PAGE_TOP   92    /* the reply's page */
-#define CHARM_PAGE_BOTTOM 288
-#define CHARM_PAGE_W     316
+#define CHARM_FACE_W     340   /* the character's width */
+#define CHARM_FACE_TOP   88    /* ...and its top, at rest */
+#define CHARM_PIXEL_TOP  184   /* the built-in character's */
+#define CHARM_REPLY_DROP 112   /* ...and how far it sinks while a reply shows */
+#define CHARM_TAG_TOP    50
+#define CHARM_PAGE_TOP   98    /* the reply's page */
+#define CHARM_PAGE_BOTTOM 236
+#define CHARM_PAGE_W     344
 
 #if MUSE_HOME_UI && (MUSE_TYPE_ALL || CONFIG_MUSE_UI_CHARM)
 #if MUSE_TYPE_ALL
@@ -100,11 +103,39 @@ bool muse_charm_listening(void);
  */
 void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h);
 
+/* The color of the sound wave, the tag and the thinking arc. */
+void muse_charm_accent_set(uint32_t rgb);
+
+/* The character's own animations, where the caller has them: n pictures of
+ * w x h (RGB565), one after another, ms apart, black around the character,
+ * their bottom at the panel's. Without one the still picture moves instead. */
+typedef enum {
+    CHARM_CLIP_IDLE,
+    CHARM_CLIP_TALK,    /* listening and speaking (else idle's) */
+    CHARM_CLIP_WORK,    /* thinking */
+    CHARM_CLIP_WAVE,    /* once, for a tap */
+    CHARM_CLIPS
+} charm_clip_kind_t;
+typedef struct {
+    const uint16_t *px;
+    int w, h, n, ms;
+} charm_clip_t;
+void muse_charm_clip_set(charm_clip_kind_t kind, const charm_clip_t *clip);   /* the pixels stay the caller's */
+
+/* Where the character stands. */
+typedef enum {
+    CHARM_AT_REST,      /* large, alone */
+    CHARM_AT_TALK,      /* beside the sound wave */
+    CHARM_AT_CONTROLS,  /* under the clock */
+    CHARM_AT_REPLY      /* under the reply's page */
+} charm_place_t;
+
 /* The placed picture, moving (LVGL's task). muse_charm_live takes a copy to
- * draw from, NULL without the memory; the tick bends it for the mode, the
- * voice's level and a tap (happy, 0-1), redrawing only the character. */
+ * draw from, NULL without the memory; the tick draws the pose for the mode,
+ * the voice's level and a tap (happy, 0-1). */
 uint16_t *muse_charm_live(const uint16_t *rest);
-void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, float level, float happy);
+void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, charm_place_t place, float level,
+                          float happy);
 
 /* Settings > Character's two discs: the Muse's (its picture small, from the
  * last placed one shown, muse_charm_thumb_set) and the built-in one's. */
@@ -140,9 +171,10 @@ static inline void muse_charm_place(uint16_t *s, uint8_t *m, uint16_t *d, int w,
     (void)s; (void)m; (void)d; (void)w; (void)h;
 }
 static inline uint16_t *muse_charm_live(const uint16_t *r) { (void)r; return NULL; }
-static inline void muse_charm_live_tick(lv_obj_t *i, const uint16_t *r, muse_mode_t m, float l, float h)
+typedef enum { CHARM_AT_REST, CHARM_AT_TALK, CHARM_AT_CONTROLS, CHARM_AT_REPLY } charm_place_t;
+static inline void muse_charm_live_tick(lv_obj_t *i, const uint16_t *r, muse_mode_t m, charm_place_t p, float l, float h)
 {
-    (void)i; (void)r; (void)m; (void)l; (void)h;
+    (void)i; (void)r; (void)m; (void)p; (void)l; (void)h;
 }
 static inline void muse_charm_thumb_set(const uint16_t *f) { (void)f; }
 static inline void muse_charm_thumb_forget(void) { }

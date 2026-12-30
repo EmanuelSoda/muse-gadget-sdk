@@ -18,6 +18,7 @@ import asyncio
 import io
 import json
 import math
+import re
 import struct
 import sys
 import wave
@@ -40,7 +41,10 @@ from test_voice_call import TONE, admit, cavd, hangup, line  # noqa: E402
 SIMULATOR = REPO / "esp32/simulator/build/muse_simulator"
 IDENTITY = {"ok": True, "result": {"name": "Juniper", "avatar": {
     "image": {"dark": "/api/gadget/avatar?v=1", "light": "/api/gadget/avatar?v=2"},
-    "still_renditions": {"sizes": [256, 512, 1024], "formats": ["jpeg", "webp"]}}}}
+    "still_renditions": {"sizes": [256, 512, 1024], "formats": ["jpeg", "webp"]},
+    "chat_theme_color": "#FDBADF",
+    "video_variants": {"idle": {"dark": "/api/gadget/avatar?clip=idle"}, "working": {"dark": "https://else.example/"}},
+    "call_idle_videos": {"dark": "/api/gadget/avatar?clip=call"}}}}
 
 
 def tone(seconds=0.4, rate=16000) -> bytes:
@@ -56,6 +60,19 @@ def picture() -> bytes:
     out = io.BytesIO()
     Image.new("RGB", (512, 512), (200, 60, 60)).save(out, format="JPEG")
     return out.getvalue()
+
+
+def video(width, height) -> bytes:
+    """Half a second of a green picture."""
+    import subprocess
+    import tempfile
+
+    import imageio_ffmpeg
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder) / "v.mp4"
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i",
+                        f"color=0x00ff00:s={width}x{height}:r=24:d=0.5", "-pix_fmt", "yuv420p", str(out)], check=True)
+        return out.read_bytes()
 
 
 def answer(text):
@@ -118,6 +135,8 @@ class Muse(FakeVm):
                 await self.answer_me(frame)
             elif path == "/api/gadget/identity":
                 await self.reply(frame.stream_id, json.dumps(IDENTITY).encode())
+            elif "clip=" in path:
+                await self.reply(frame.stream_id, video(448, 768) if "call" in path else video(480, 480))
             elif path.startswith("/api/gadget/avatar"):
                 await self.reply(frame.stream_id, picture())
             elif path == "/chat/subscribe":
@@ -181,6 +200,16 @@ def test_a_question_is_answered_with_the_muses_picture_voice_and_words(tmp_path,
         await until(lambda: ("avatar_face", tmp_path / "muse.ppm") in window.told)
         assert (ServiceType.SERVICE_GADGET, "/api/gadget/avatar?v=1&size=512&format=jpeg") in muse.paths
         assert (tmp_path / "muse.ppm").read_bytes().startswith(b"P6\n466 466\n")
+        await until(lambda: any(k == "clip.talk" for k, _ in window.told))
+        told = dict(window.told)
+        assert re.fullmatch("[0-9a-f]{6}", told["accent"]) and "clip.work" not in told   # off the Gadget API
+        for name in ("idle", "talk"):
+            w, h, count, ms, path = told[f"clip.{name}"].split(" ", 4)
+            assert (w, h, count, ms) == ("400", "400", "12", "42")
+            raw = Path(path).read_bytes()
+            assert len(raw) == 400 * 400 * 2 * 12
+            middle = int.from_bytes(raw[2 * (200 * 400 + 200):][:2], "little")
+            assert middle >> 5 & 63 > 55 and middle >> 11 < 8   # green
         assert set(muse.registered["commands_v2"]) == {"device.guide"}
 
         wav = tone(3)   # more than one request frame
@@ -279,6 +308,12 @@ def test_muse_can_run_nothing():
 @pytest.mark.parametrize("url", ["https://elsewhere.example/a.png", "//elsewhere.example/a", "/api/other/a", 5])
 def test_a_picture_off_the_gadget_api_is_refused(url):
     assert charm.picture_path({"ok": True, "result": {"avatar": {"image": {"dark": url}}}}) is None
+
+
+def test_only_a_color_becomes_the_accent():
+    assert charm.accent("#808080") is None and charm.accent("red") is None and charm.accent(None) is None
+    red, green, blue = bytes.fromhex(charm.accent("#FDBADF"))
+    assert red > 200 and green < 100 < blue
 
 
 def test_pages_keep_every_word_and_fit():

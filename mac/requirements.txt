@@ -1,0 +1,8 @@
+# What mac/run.sh installs in its own environment (mac/build/venv).
+cmake>=3.24
+ninja
+cryptography>=3.3.2
+websockets>=15
+Pillow
+sounddevice>=0.5,<1
+imageio-ffmpeg

@@ -251,18 +251,30 @@ bool muse_charm_rim_at(const lv_obj_t *rim, int x, int y)
 
 /* ---- the turn ------------------------------------------------------------ */
 
-#define METER_A0  202   /* the listening meter: over Talk and Speaker, across the top */
-#define METER_A1  338
-#define BAR_A0    226   /* its bars start past the mic */
-#define BAR_STEP  5
-#define BARS      21
-#define BAR_MS    80    /* a new bar this often: the voice runs along the rim */
+#define WAVE_A0   (-60)    /* the sound wave: a band at the top right, */
+#define WAVE_A1   (-31)
+#define WAVE_THICK 50
+#define WAVE_OUT  (RIM_R + 4 + WAVE_THICK / 2)
+#define WAVE_R    (RIM_R + 4)
+#define MIC_A     (-11)    /* and the microphone's disc under it */
+#define MIC_R     21
+#define MIC_ICON  24
+#define BARS      8
+#define BAR_A0    (-60)
+#define BAR_STEP  4.1f
+#define BAR_MS    70    /* a new bar this often: the voice runs along the band */
 #define SPIN_R    222
-#define SPIN_W    14
+#define SPIN_W    10
 #define SPIN_SPAN 70
 #define SPIN_MS   1800  /* one turn */
 
-static lv_obj_t *s_turn, *s_mic, *s_title, *s_sub, *s_pill, *s_pill_lbl;
+LV_FONT_DECLARE(muse_font_tag_18);
+
+static uint32_t s_accent = CHARM_BLUE;
+
+static lv_obj_t *s_turn, *s_mic, *s_pill, *s_pill_lbl;
+static lv_font_t s_tag_font;      /* the tag's, then the type set's for other letters */
+static charm_clip_t s_clips[CHARM_CLIPS];
 static muse_mode_t s_mode = MUSE_MODE_IDLE;
 static uint8_t s_bars[BARS];
 static uint32_t s_bar_at, s_spin_t0;
@@ -275,37 +287,34 @@ static void on_turn_draw(lv_event_t *e)
     lv_obj_get_coords(s_turn, &c);
     int cx = c.x1 + MID, cy = c.y1 + MID;
     if (s_mode == MUSE_MODE_THINKING) {
-        draw_band(layer, cx, cy, s_spin, s_spin + SPIN_SPAN, SPIN_R + SPIN_W / 2, SPIN_W, CHARM_YELLOW, LV_OPA_COVER);
+        if (s_clips[CHARM_CLIP_WORK].px) return;
+        draw_band(layer, cx, cy, s_spin, s_spin + SPIN_SPAN, SPIN_R + SPIN_W / 2, SPIN_W, s_accent, LV_OPA_COVER);
         return;
     }
     if (s_mode != MUSE_MODE_LISTENING) {
         return;
     }
-    draw_band(layer, cx, cy, METER_A0, METER_A1, RIM_OUT, RIM_THICK, CHARM_YELLOW, LV_OPA_COVER);
+    draw_band(layer, cx, cy, 360 + WAVE_A0, 360 + WAVE_A1, WAVE_OUT, WAVE_THICK, s_accent, LV_OPA_COVER);
+    lv_draw_rect_dsc_t disc;
+    lv_draw_rect_dsc_init(&disc);
+    disc.bg_color = lv_color_hex(s_accent);
+    disc.radius = LV_RADIUS_CIRCLE;
+    int mx = cx + px(WAVE_R, MIC_A), my = cy + py(WAVE_R, MIC_A);
+    lv_area_t round = { mx - MIC_R, my - MIC_R, mx + MIC_R, my + MIC_R };
+    lv_draw_rect(layer, &disc, &round);
     lv_draw_line_dsc_t d;
     lv_draw_line_dsc_init(&d);
-    d.color = lv_color_hex(CHARM_INK);
-    d.width = 6;
+    d.color = lv_color_hex(CHARM_TEXT);
+    d.width = 5;
     d.round_start = d.round_end = 1;
     for (int i = 0; i < BARS; i++) {
-        float a = (float)(BAR_A0 + i * BAR_STEP), half = 3 + s_bars[i] * 17 / 255.0f;
-        d.p1.x = cx + px(RIM_R - half, a);
-        d.p1.y = cy + py(RIM_R - half, a);
-        d.p2.x = cx + px(RIM_R + half, a);
-        d.p2.y = cy + py(RIM_R + half, a);
+        float a = (float)(BAR_A0 + i * BAR_STEP), half = 1 + s_bars[i] * 13 / 255.0f;
+        d.p1.x = cx + px(WAVE_R - half, a);
+        d.p1.y = cy + py(WAVE_R - half, a);
+        d.p2.x = cx + px(WAVE_R + half, a);
+        d.p2.y = cy + py(WAVE_R + half, a);
         lv_draw_line(layer, &d);
     }
-}
-
-static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int top)
-{
-    lv_obj_t *l = lv_label_create(parent);
-    lv_obj_set_style_text_font(l, font, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
-    lv_label_set_text(l, "");
-    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, top - muse_type_ink_top(font, 'H'));
-    lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
-    return l;
 }
 
 void muse_charm_turn_build(lv_obj_t *face)
@@ -318,24 +327,26 @@ void muse_charm_turn_build(lv_obj_t *face)
     lv_obj_remove_flag(s_turn, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_turn, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(s_turn, on_turn_draw, LV_EVENT_DRAW_MAIN, NULL);
-    s_mic = muse_icon_create(s_turn, MUSE_ICON_MIC, RIM_ICON, CHARM_INK);
+    s_mic = muse_icon_create(s_turn, MUSE_ICON_MIC, MIC_ICON, CHARM_TEXT);
     lv_obj_set_align(s_mic, LV_ALIGN_TOP_LEFT);
-    lv_obj_set_pos(s_mic, MID + px(RIM_R, 211) - RIM_ICON / 2, MID + py(RIM_R, 211) - RIM_ICON / 2);
-    s_title = text(s_turn, type->conn, CHARM_TEXT, 104);
-    s_sub = text(s_turn, type->row, CHARM_DIM, 140);
+    int icon = lv_image_get_src(s_mic) ? muse_icon(MUSE_ICON_MIC, MIC_ICON)->header.w : MIC_ICON;
+    lv_obj_set_pos(s_mic, MID + px(WAVE_R, MIC_A) - icon / 2, MID + py(WAVE_R, MIC_A) - icon / 2);
+    s_tag_font = muse_font_tag_18;
+    s_tag_font.fallback = type->value;
     s_pill = lv_obj_create(s_turn);
     lv_obj_remove_style_all(s_pill);
-    lv_obj_set_size(s_pill, LV_SIZE_CONTENT, 34);
+    lv_obj_set_size(s_pill, LV_SIZE_CONTENT, 30);
     lv_obj_set_style_radius(s_pill, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(s_pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_hor(s_pill, 16, 0);
+    lv_obj_set_style_pad_hor(s_pill, 14, 0);
     lv_obj_set_style_max_width(s_pill, 230, 0);   /* the panel's chord up there */
     lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(s_pill, LV_ALIGN_TOP_MID, 0, 44);
+    lv_obj_align(s_pill, LV_ALIGN_TOP_MID, 0, CHARM_TAG_TOP);
     s_pill_lbl = lv_label_create(s_pill);
-    lv_obj_set_style_text_font(s_pill_lbl, type->value, 0);
+    lv_obj_set_style_text_font(s_pill_lbl, &s_tag_font, 0);
+    lv_obj_set_style_text_letter_space(s_pill_lbl, 2, 0);
     lv_obj_set_style_max_width(s_pill_lbl, 198, 0);
-    lv_obj_set_height(s_pill_lbl, lv_font_get_line_height(type->value));
+    lv_obj_set_height(s_pill_lbl, lv_font_get_line_height(&s_tag_font));
     lv_label_set_long_mode(s_pill_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(s_pill_lbl, LV_ALIGN_CENTER, 0, 0);
 }
@@ -373,25 +384,27 @@ void muse_charm_turn_tick(muse_mode_t mode, float level, bool page_text, const c
         memset(s_bars, 0, sizeof(s_bars));
         lv_obj_set_flag(s_turn, LV_OBJ_FLAG_HIDDEN, mode == MUSE_MODE_IDLE);
         lv_obj_set_flag(s_mic, LV_OBJ_FLAG_HIDDEN, !listening);
-        lv_obj_set_flag(s_sub, LV_OBJ_FLAG_HIDDEN, !listening);
-        lv_obj_set_flag(s_pill, LV_OBJ_FLAG_HIDDEN, !thinking && !speaking);
-        lv_obj_set_style_bg_color(s_pill, lv_color_hex(thinking ? 0x3a2c08 : 0x0f2c4a), 0);
-        lv_obj_set_style_text_color(s_pill_lbl, lv_color_hex(thinking ? CHARM_YELLOW : 0xa9d4ff), 0);
-#if !CONFIG_MUSE_VOICE_NOTE_TOGGLE && !CONFIG_MUSE_WAKEWORD_ENABLE
-        set_text(s_sub, listening ? "Release to send" : "");   /* only where talking is always a hold */
-#endif
+        lv_obj_add_flag(s_pill, LV_OBJ_FLAG_HIDDEN);
+        lv_color_t accent = lv_color_hex(s_accent);
+        lv_obj_set_style_bg_color(s_pill, lv_color_mix(accent, lv_color_black(), 80), 0);
+        lv_obj_set_style_text_color(s_pill_lbl, lv_color_mix(accent, lv_color_white(), 215), 0);
         lv_obj_invalidate(s_turn);
     }
     if (mode == MUSE_MODE_IDLE) {
         return;
     }
-    bool title = listening || (thinking && !page_text);
-    if (title == lv_obj_has_flag(s_title, LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_set_flag(s_title, LV_OBJ_FLAG_HIDDEN, !title);
+    bool tag = page_text && !listening;
+    if (tag == lv_obj_has_flag(s_pill, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_set_flag(s_pill, LV_OBJ_FLAG_HIDDEN, !tag);
     }
-    set_text(s_title, listening ? "Listening" : "One moment");
-    if (!listening) {
-        set_text(s_pill_lbl, thinking ? "Thinking" : name && name[0] ? name : "Muse");
+    if (tag) {
+        char caps[48];
+        size_t n = 0;
+        for (const char *c = thinking ? "Working" : name && name[0] ? name : "Muse"; *c && n < sizeof(caps) - 1; c++) {
+            caps[n++] = *c >= 'a' && *c <= 'z' ? *c - 32 : *c;
+        }
+        caps[n] = '\0';
+        set_text(s_pill_lbl, caps);
     }
     if (listening && now - s_bar_at >= BAR_MS) {
         s_bar_at = now;
@@ -402,9 +415,9 @@ void muse_charm_turn_tick(muse_mode_t mode, float level, bool page_text, const c
         static size_t k;
         k = (k + 1) % sizeof(SHAPE);
         s_bars[BARS - 1] = (uint8_t)(level * 255 * SHAPE[k] / 100);
-        invalidate_band(BAR_A0, BAR_A0 + (BARS - 1) * BAR_STEP, RIM_R - 20, RIM_R + 20, 5);
+        invalidate_band(WAVE_A0, WAVE_A1, WAVE_R - 16, WAVE_R + 16, 5);
     }
-    if (thinking) {
+    if (thinking && !s_clips[CHARM_CLIP_WORK].px) {   /* else the character is seen at work */
         int at = norm(215 + (int)((uint64_t)(now - s_spin_t0) % SPIN_MS * 360 / SPIN_MS));
         int step = norm(at - s_spin);
         if (step) {
@@ -623,17 +636,37 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
  * its foot, so it breathes, leans, sways and bobs with the voice. The feet stay
  * put. A bend moves whole rows sideways, more the higher they are. */
 
-#define LIVE_MS   66    /* a pose this often, at most */
-#define LIVE_SIDE 26    /* room for the sway beside the character */
-#define LIVE_UP   22    /* ...and for a stretch above it */
-#define LIVE_X0   ((PANEL - CHARM_FACE_W) / 2 - LIVE_SIDE)
-#define LIVE_X1   (PANEL - LIVE_X0)
-#define LIVE_Y0   (CHARM_FACE_TOP - LIVE_UP)
+#define LIVE_MS   66    /* the still's poses come this often, at most */
+#define FADE_MS   240   /* one animation into the next */
 
-static uint16_t *s_live;
-static uint32_t s_live_at;
+static uint16_t *s_live, *s_from;     /* drawn; what the fade started from */
+static uint32_t s_live_at, s_fade_at;
+static bool s_fading;
 static float s_lean, s_tall;          /* eased towards the mode's */
+static float s_zoom = 1, s_aside;     /* ...and the place's */
 static int s_live_key;                /* the pose drawn */
+static lv_area_t s_drawn;             /* the box the last pose filled */
+static charm_clip_kind_t s_clip = CHARM_CLIPS;   /* playing; CHARM_CLIPS: the still */
+static uint32_t s_clip_at;
+static int s_clip_i;
+
+void muse_charm_accent_set(uint32_t rgb)
+{
+    s_accent = rgb;
+    if (s_turn) {
+        s_mode = MUSE_MODE_IDLE;   /* the next tick colors the layer again */
+        lv_obj_invalidate(s_turn);
+    }
+}
+
+void muse_charm_clip_set(charm_clip_kind_t kind, const charm_clip_t *clip)
+{
+    s_clips[kind] = clip ? *clip : (charm_clip_t){ 0 };
+    if (s_clip == kind) {
+        s_clip = CHARM_CLIPS;
+    }
+    s_live_key = -1;
+}
 
 uint16_t *muse_charm_live(const uint16_t *rest)
 {
@@ -644,7 +677,8 @@ uint16_t *muse_charm_live(const uint16_t *rest)
         }
     }
     memcpy(s_live, rest, PANEL * PANEL * sizeof(uint16_t));
-    s_live_key = 0;
+    s_drawn = (lv_area_t){ 0, 0, PANEL - 1, PANEL - 1 };
+    s_live_key = -1;
     return s_live;
 }
 
@@ -654,32 +688,54 @@ static inline uint32_t mix(uint32_t a, uint32_t b, uint32_t w)
 {
     return (a + ((b - a) * w >> 5)) & 0x07e0f81f;
 }
+static inline uint16_t pack(uint32_t v) { return (uint16_t)(v | v >> 16); }
 
-/* rest drawn again from LIVE_Y0 to `bottom`: its top `lean` px to the side, `tall` times as high, a little
- * thinner for being taller. */
-static void bend(const uint16_t *rest, float lean, float tall, int bottom)
+/* The w x h picture drawn with its bottom at the panel's: `zoom` times its size, `aside` px from the middle, its top
+ * `lean` px further, `tall` times as high and a little thinner for it. `fade` of 32 of what the fade started from.
+ * Returns the box to redraw. */
+static lv_area_t pose(const uint16_t *src, int w, int h, float zoom, float aside, float lean, float tall, uint32_t fade)
 {
-    float wide = 1 - (tall - 1) * 0.5f;
-    int32_t step = (int32_t)(65536 / wide);
-    for (int y = LIVE_Y0; y < bottom; y++) {
+    float kx = zoom * (1 - (tall - 1) * 0.5f), ky = zoom * tall, high = h * zoom;
+    int half = (int)(w * kx / 2 + fabsf(lean)) + 2;
+    lv_area_t box = { MID + (int)aside - half, PANEL - (int)(h * ky) - 1, MID + (int)aside + half, PANEL - 1 };
+    if (box.x1 < 0) box.x1 = 0;
+    if (box.y1 < 0) box.y1 = 0;
+    if (box.x2 > PANEL - 1) box.x2 = PANEL - 1;
+    lv_area_t all = box;
+    if (fade || s_fading) {
+        all = (lv_area_t){ 0, 0, PANEL - 1, PANEL - 1 };
+    } else {
+        if (s_drawn.x1 < all.x1) all.x1 = s_drawn.x1;
+        if (s_drawn.y1 < all.y1) all.y1 = s_drawn.y1;
+        if (s_drawn.x2 > all.x2) all.x2 = s_drawn.x2;
+    }
+    s_drawn = box;
+    int32_t step = (int32_t)(65536 / kx), last = (int32_t)(w - 1) << 16;
+    for (int y = all.y1; y < PANEL; y++) {
         uint16_t *out = s_live + y * PANEL;
-        float sy = PANEL - 1 - (PANEL - 1 - y) / tall;
-        int y0 = (int)floorf(sy);
-        uint32_t fy = (uint32_t)((sy - y0) * 32);
-        const uint16_t *a = rest + y0 * PANEL, *b = y0 + 1 < PANEL ? a + PANEL : a;
-        float up = (float)(PANEL - 1 - y) / (PANEL - 1 - CHARM_FACE_TOP);
-        int32_t sx = (int32_t)((MID + (LIVE_X0 - MID - lean * up * up) / wide) * 65536);
-        for (int x = LIVE_X0; x < LIVE_X1; x++, sx += step) {
-            int x0 = sx >> 16;
-            uint32_t fx = (uint32_t)(sx >> 11) & 31;
-            if (!(a[x0] | a[x0 + 1] | b[x0] | b[x0 + 1])) {
-                out[x] = 0;
-                continue;
+        const uint16_t *was = s_from ? s_from + y * PANEL : out;
+        float sy = h - 1 - (PANEL - 1 - y) / ky;
+        int dy = y - MID, y0 = (int)floorf(sy);
+        int chord = (int)sqrtf((float)(MID * MID - dy * dy));   /* the round panel's: nothing past it shows */
+        int x1 = MID - chord > all.x1 ? MID - chord : all.x1, x2 = MID + chord < all.x2 ? MID + chord : all.x2;
+        bool off = y0 < 0 || y0 >= h;
+        const uint16_t *a = off ? src : src + y0 * w, *b = y0 + 1 < h ? a + w : a;
+        uint32_t fy = off ? 0 : (uint32_t)((sy - y0) * 32);
+        float up = (PANEL - 1 - y) / high;
+        int32_t sx = (int32_t)((w / 2.0f + (x1 - MID - aside - lean * up * up) / kx) * 65536);
+        for (int x = x1; x <= x2; x++, sx += step) {
+            uint32_t v = 0;
+            if (!off && sx >= 0 && sx < last) {
+                int x0 = sx >> 16;
+                if (a[x0] | a[x0 + 1] | b[x0] | b[x0 + 1]) {
+                    uint32_t fx = (uint32_t)(sx >> 11) & 31;
+                    v = mix(mix(spread(a[x0]), spread(a[x0 + 1]), fx), mix(spread(b[x0]), spread(b[x0 + 1]), fx), fy);
+                }
             }
-            uint32_t v = mix(mix(spread(a[x0]), spread(a[x0 + 1]), fx), mix(spread(b[x0]), spread(b[x0 + 1]), fx), fy);
-            out[x] = (uint16_t)(v | v >> 16);
+            out[x] = pack(fade ? mix(v, spread(was[x]), fade) : v);
         }
     }
+    return all;
 }
 
 static float wave(uint32_t now, uint32_t period_ms)
@@ -687,63 +743,140 @@ static float wave(uint32_t now, uint32_t period_ms)
     return sinf((float)(now % period_ms) / period_ms * 2 * (float)M_PI);
 }
 
-void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, float level, float happy)
+static void fade_start(uint32_t now)
 {
-    uint32_t now = lv_tick_get();
-    if (!s_live || now - s_live_at < LIVE_MS) {
+    if (!s_from) {
+        s_from = heap_caps_malloc(PANEL * PANEL * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+    }
+    if (s_from) {   /* else it cuts */
+        memcpy(s_from, s_live, PANEL * PANEL * sizeof(uint16_t));
+        s_fading = true;
+        s_fade_at = now;
+    }
+}
+
+/* The animation for the mode, and its picture now. */
+static const uint16_t *clip_now(muse_mode_t mode, float happy, uint32_t now)
+{
+    static bool tapped;
+    charm_clip_kind_t want = mode == MUSE_MODE_THINKING ? CHARM_CLIP_WORK
+                             : mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING ? CHARM_CLIP_TALK : CHARM_CLIP_IDLE;
+    if (want == CHARM_CLIP_IDLE && s_clips[CHARM_CLIP_WAVE].px) {
+        const charm_clip_t *c = &s_clips[CHARM_CLIP_WAVE];
+        bool waving = s_clip == CHARM_CLIP_WAVE && (int)((now - s_clip_at) / c->ms) < c->n;
+        if (waving || (happy > 0 && !tapped)) want = CHARM_CLIP_WAVE;
+    }
+    tapped = happy > 0;
+    if (!s_clips[want].px) want = CHARM_CLIP_IDLE;
+    if (!s_clips[want].px) want = CHARM_CLIPS;
+    if (want != s_clip) {
+        fade_start(now);
+        s_clip = want;
+        s_clip_at = now;
+        s_clip_i = 0;
+    }
+    if (want == CHARM_CLIPS) {
+        return NULL;
+    }
+    const charm_clip_t *c = &s_clips[want];
+    int i = (int)((now - s_clip_at) / c->ms % c->n);
+    if (i < s_clip_i) {
+        fade_start(now);   /* round again: its end needn't match its start */
+    }
+    s_clip_i = i;
+    return c->px + (size_t)i * c->w * c->h;
+}
+
+void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode, charm_place_t place, float level,
+                          float happy)
+{
+    static const struct { float zoom, aside; } PLACES[] = {
+        [CHARM_AT_REST] = { 1, 0 }, [CHARM_AT_TALK] = { 0.9f, -26 },
+        [CHARM_AT_CONTROLS] = { 0.68f, 0 }, [CHARM_AT_REPLY] = { 0.54f, 0 },
+    };
+    /* Its laptop reaches the animation's edge: that goes past the panel's. */
+    static const float WORK_ZOOM = 1.1f, WORK_ASIDE = 15;
+    uint32_t now = lv_tick_get(), since = now - s_live_at;
+    if (!s_live) {
+        return;
+    }
+    const uint16_t *frame = clip_now(mode, happy, now);
+    if (!frame && since < LIVE_MS) {
         return;
     }
     s_live_at = now;
+    float zoom = PLACES[place].zoom, aside = PLACES[place].aside;
+    if (s_clip == CHARM_CLIP_WORK && place == CHARM_AT_REST) {
+        zoom = WORK_ZOOM;
+        aside = WORK_ASIDE;
+    }
+    float near = 1 - expf(-(float)(since > 200 ? 200 : since) / 110);
+    s_zoom += (zoom - s_zoom) * near;
+    s_aside += (aside - s_aside) * near;
+    if (fabsf(zoom - s_zoom) < 0.002f) s_zoom = zoom;
+    if (fabsf(aside - s_aside) < 0.3f) s_aside = aside;
     level = level < 0 ? 0 : level > 1 ? 1 : level;
     float lean = 0, tall = 1 + 0.012f * wave(now, 3800);   /* breathing */
     float ease = 0.25f;
-    switch (mode) {
-    case MUSE_MODE_LISTENING:   /* leans in, head to one side, up a little with the voice */
-        lean = 13 + 2 * wave(now, 2900);
-        tall += 0.03f + 0.03f * level;
-        break;
-    case MUSE_MODE_THINKING:    /* rocks from side to side */
-        lean = 14 * wave(now, 2600);
-        break;
-    case MUSE_MODE_SPEAKING:    /* bobs with its voice */
-        lean = 7 * wave(now, 1700);
-        tall += 0.075f * level - 0.02f + 0.012f * wave(now, 700);
+    if (frame) {   /* it moves by itself: only the voice adds to it */
+        tall = 1 + (mode == MUSE_MODE_SPEAKING ? 0.035f * level : 0);
         ease = 0.5f;
-        break;
-    default: {
-        /* Mostly still; now and then a look to one side, then the other. */
-        uint32_t t = now % 11000;
-        lean = 3 * wave(now, 7300);
-        if (t < 1500) lean += 11;
-        else if (t >= 5500 && t < 6700) lean -= 11;
-        break;
-    }
-    }
-    if (happy > 0) {   /* tapped: a wiggle */
-        lean = lean * (1 - happy) + 15 * happy * wave(now, 420);
-        tall += 0.045f * happy * fabsf(wave(now, 420));
-        ease = 0.7f;
+    } else {
+        switch (mode) {
+        case MUSE_MODE_LISTENING:   /* leans in, head to one side, up a little with the voice */
+            lean = 13 + 2 * wave(now, 2900);
+            tall += 0.03f + 0.03f * level;
+            break;
+        case MUSE_MODE_THINKING:    /* rocks from side to side */
+            lean = 14 * wave(now, 2600);
+            break;
+        case MUSE_MODE_SPEAKING:    /* bobs with its voice */
+            lean = 7 * wave(now, 1700);
+            tall += 0.075f * level - 0.02f + 0.012f * wave(now, 700);
+            ease = 0.5f;
+            break;
+        default: {
+            /* Mostly still; now and then a look to one side, then the other. */
+            uint32_t t = now % 11000;
+            lean = 3 * wave(now, 7300);
+            if (t < 1500) lean += 11;
+            else if (t >= 5500 && t < 6700) lean -= 11;
+            break;
+        }
+        }
+        if (happy > 0) {   /* tapped: a wiggle */
+            lean = lean * (1 - happy) + 15 * happy * wave(now, 420);
+            tall += 0.045f * happy * fabsf(wave(now, 420));
+            ease = 0.7f;
+        }
     }
     s_lean += (lean - s_lean) * ease;
     s_tall += ((tall - 1) - s_tall) * ease;
-    int key = ((int)lroundf(s_lean * 4) + 512) << 12 | ((int)lroundf(s_tall * 1000) + 1024);
-    if (key == s_live_key) {
+    uint32_t fade = 0;
+    if (s_fading && now - s_fade_at < FADE_MS) {
+        fade = 32 - (now - s_fade_at) * 32 / FADE_MS;
+    }
+    int key = (int)((((uint32_t)(lroundf(s_lean * 4) + 128) & 255) << 23) ^ ((uint32_t)lroundf(s_tall * 1000 + 100) << 14) ^
+                    ((uint32_t)lroundf(s_zoom * 500) << 5) ^ (uint32_t)lroundf(s_aside + 64) ^
+                    ((uint32_t)(frame ? s_clip_i + 1 : 0) * 2654435761u >> 1));
+    if (key == s_live_key && !s_fading) {
         return;
     }
     s_live_key = key;
-    lv_area_t c;
+    lv_area_t c, box = frame ? pose(frame, s_clips[s_clip].w, s_clips[s_clip].h, s_zoom, s_aside, s_lean, 1 + s_tall, fade)
+                             : pose(rest, PANEL, PANEL, s_zoom, s_aside, s_lean, 1 + s_tall, fade);
+    if (!fade) {
+        s_fading = false;
+    }
     lv_obj_get_coords(img, &c);
-    int bottom = PANEL - c.y1;   /* sunk for a reply, its lower rows are off the panel */
-    bottom = bottom < LIVE_Y0 ? LIVE_Y0 : bottom > PANEL ? PANEL : bottom;
-    bend(rest, s_lean, 1 + s_tall, bottom);
-    lv_area_t box = { c.x1 + LIVE_X0, c.y1 + LIVE_Y0, c.x1 + LIVE_X1 - 1, c.y1 + bottom - 1 };
+    lv_area_move(&box, c.x1, c.y1);
     lv_obj_invalidate_area(img, &box);
 }
 
 /* ---- Settings > Character ------------------------------------------------ */
 
 #define THUMB      188   /* the picked one's picture, inside its ring */
-#define THUMB_CROP 270   /* of the placed picture: the character and a margin */
+#define THUMB_CROP 366   /* of the placed picture: the character and a margin */
 #define PICK_BIG   204
 #define PICK_SMALL 128
 

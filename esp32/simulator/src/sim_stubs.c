@@ -63,9 +63,10 @@ static struct {
     int rotation;   /* Display > Rotation: clockwise quarter turns */
     bool clock_set, clock_24h;
     int hour, min;
+    int year, month, day;
     bool call_available;
 } s = { .volume = 60, .mic_gain = 30, .sleep_s = 120, .ble_on = true, .haptics = true,
-        .talk = MUSE_TALK_BOTH, .call_available = true };
+        .talk = MUSE_TALK_BOTH, .call_available = true, .year = 2026, .month = 10, .day = 30 };
 
 void sim_stubs_set_clock(int hour, int min, bool h24)
 {
@@ -73,6 +74,13 @@ void sim_stubs_set_clock(int hour, int min, bool h24)
     s.hour = hour;
     s.min = min;
     s.clock_24h = h24;
+}
+
+void sim_stubs_set_date(int year, int month, int day)
+{
+    s.year = year;
+    s.month = month;
+    s.day = day;
 }
 
 void sim_stubs_set_call_available(bool available)
@@ -92,10 +100,12 @@ bool muse_clock_local(struct tm *out)
         return false;
     }
     memset(out, 0, sizeof(*out));
-    out->tm_year = 2026 - 1900;
-    out->tm_mon = 9;
-    out->tm_mday = 30;
-    out->tm_wday = 5;
+    out->tm_year = s.year - 1900;
+    out->tm_mon = s.month - 1;
+    out->tm_mday = s.day;
+    /* Zeller's, with January and February as the last year's 13th and 14th months; 0 is Sunday. */
+    int m = s.month < 3 ? s.month + 12 : s.month, y = s.month < 3 ? s.year - 1 : s.year;
+    out->tm_wday = (s.day + 13 * (m + 1) / 5 + y + y / 4 - y / 100 + y / 400 + 6) % 7;
     out->tm_hour = s.hour;
     out->tm_min = s.min;
     return true;

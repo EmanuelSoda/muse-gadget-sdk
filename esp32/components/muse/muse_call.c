@@ -18,6 +18,7 @@
  * Live call: the client is the Muse app, which implements the call on its own session.
  */
 #include "muse_call.h"
+#include "muse_charm.h"
 #include "muse_call_at.h"
 #include "sdkconfig.h"
 #if CONFIG_MUSE_SOUND_PLAY
@@ -2015,6 +2016,15 @@ void muse_call_build(lv_obj_t *face, int top, bool small)
     lv_obj_set_style_text_color(s_pill_lbl, lv_color_hex(COLOR_LIVE_TEXT), 0);
     lv_label_set_text(s_pill_lbl, "");
     lv_obj_add_flag(s_pill, LV_OBJ_FLAG_HIDDEN);
+    if (muse_charm_on()) {   /* a small tag at the very top: the character has the rest */
+        lv_obj_set_style_text_font(s_pill_lbl, &lv_font_montserrat_16, 0);
+        lv_obj_set_style_bg_color(s_pill, lv_color_hex(CHARM_LIVE), 0);
+        lv_obj_set_style_text_color(s_pill_lbl, lv_color_hex(CHARM_TEXT), 0);
+        lv_obj_set_style_radius(s_pill, 8, 0);
+        lv_obj_set_style_pad_all(s_pill, 3, 0);
+        lv_obj_set_style_pad_hor(s_pill, 9, 0);
+        lv_obj_align(s_pill, LV_ALIGN_TOP_MID, 0, 26);
+    }
 
     s_banner_box = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_banner_box);
@@ -2275,7 +2285,7 @@ bool muse_call_tick(void)
     }
     if (pill) {
         char text[40];
-        snprintf(text, sizeof(text), LV_SYMBOL_CALL " Live %d:%02d", secs / 60, secs % 60);
+        snprintf(text, sizeof(text), LV_SYMBOL_CALL " Live %d:%02d" + (muse_charm_on() ? sizeof(LV_SYMBOL_CALL) : 0), secs / 60, secs % 60);
         if (strcmp(lv_label_get_text(s_pill_lbl), text) != 0) {
             lv_label_set_text(s_pill_lbl, text);
         }
