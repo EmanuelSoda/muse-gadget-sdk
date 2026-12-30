@@ -71,6 +71,7 @@ ANSWER_WAIT_S = 180
 PAGE_CHARS = 48          # what the reply page shows at once
 CALL_IDLE_S = 60         # a call nobody speaks in ends
 CALL_MAX_S = 30 * 60
+CALL_APP_ID = "hatch-web"  # as voice-call sends: Muse refuses a call without one
 READ_S_PER_CHAR = 0.06   # a page without speech stays this long
 TICK_S = 0.05
 MAX_PICTURE_BYTES = 8 * 1024 * 1024
@@ -585,7 +586,7 @@ class Charm(Service):
         owner = config.pairing_owner(pairing)
         return LinkSession(
             noise_host=server_hosts.noise_host(pairing.get("noise_host")), vm_id=muse_api.vm_session_id(self._vm),
-            vm_auth_token=self._vm["vm_auth_token"], register_device=False,
+            vm_auth_token=self._vm["vm_auth_token"], register_device=False, app_id=CALL_APP_ID,
             device=DeviceDescription(self.identity.node_id, "Charm preview", __version__, {}),
             run_command=self.executor.run, owner_guard=lambda: config.pairing_is(owner))
 

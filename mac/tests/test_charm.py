@@ -301,6 +301,12 @@ def test_the_apps_list_the_name_and_it_goes_out_whole():
     assert len(name) <= 8
 
 
+def test_a_call_says_which_app_it_is(tmp_path, monkeypatch):
+    gadget, _, _ = make(Screen(tmp_path), tmp_path, monkeypatch)
+    gadget._vm = {"vm_id": "vm", "vm_auth_token": "tok"}
+    assert "app_id=hatch-web" in gadget._call_session()._url   # else Muse answers 400, voice_app_id_required
+
+
 def test_muse_can_run_nothing():
     assert charm.NoCommands().run("system.run", {"command": "id"})["ok"] is False
 
