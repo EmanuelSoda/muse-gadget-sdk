@@ -21,7 +21,7 @@
 /* MUSE_TYPE_ALL: the host simulator, which renders every board. Firmware
  * builds a board's own set with CONFIG_MUSE_UI_PANEL_TYPE, else the
  * built-in sizes below. */
-#if MUSE_TYPE_ALL || (CONFIG_MUSE_UI_PANEL_TYPE && CONFIG_MUSE_BOARD_M5STACK_STOPWATCH)
+#if MUSE_TYPE_ALL || (CONFIG_MUSE_UI_PANEL_TYPE && (CONFIG_MUSE_BOARD_M5STACK_STOPWATCH || CONFIG_MUSE_BOARD_WAVESHARE_S3_175C))
 #define TYPE_466 1
 #else
 #define TYPE_466 0

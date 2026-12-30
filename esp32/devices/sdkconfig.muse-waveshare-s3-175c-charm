@@ -1,0 +1,32 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# The Waveshare S3 1.75C as a charm: the account's character fills the home, moving, with the controls on a tap.
+# Load last, after the board's gadget overlay:
+#   MUSE_CHARM=1 tools/muse/board.sh build s3-gadget
+# Talk goes over Wi-Fi or the phone. Calls go through the phone's Muse app: the charm home and live calls over
+# Wi-Fi (CONFIG_MUSE_REALTIME_VOICE) don't build together.
+
+# The type measured for a 466 px panel, and the charm home (components/muse/muse_charm.h).
+CONFIG_MUSE_UI_PANEL_TYPE=y
+CONFIG_MUSE_UI_CHARM=y
+
+# The account's picture comes by itself (CONFIG_MUSE_AVATAR_FACE, the gadget overlay's). Its animations are a pack
+# a computer makes from the account's own videos and installs over USB (tools/muse/avatar_clips.py).
+CONFIG_MUSE_PIXEL_AVATAR=y
+CONFIG_MUSE_AVATAR_ANIMATIONS=y
+
+# The two LVGL draw threads, 8 KB each by default, use 1.7 KB at worst on the StopWatch, which has the same home
+# and panel (sdkconfig.muse-m5stack-stopwatch-video-ble): 10 KB of internal RAM back.
+CONFIG_LV_DRAW_THREAD_STACK_SIZE=3072

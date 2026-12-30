@@ -168,6 +168,13 @@ static bool sim_set_rotation(int quarter_turns)
     return true;
 }
 
+/* As CONFIG_MUSE_UI_CHARM, on the boards that have it. */
+static void sim_charm(void)
+{
+    const char *ui = getenv("MUSE_SIM_UI");
+    muse_charm_set(ui && !strcmp(ui, "charm"));
+}
+
 const muse_board_t *sim_board_get(void)
 {
     if (s_board.name) {
@@ -193,9 +200,9 @@ const muse_board_t *sim_board_get(void)
         s_board.speaker_hint = (muse_button_hint_t){ LV_ALIGN_CENTER, 144, -110 };
         s_board.power_hint = (muse_button_hint_t){ LV_ALIGN_CENTER, -134, 134 };
         s_board.set_rotation = sim_set_rotation;
-        const char *ui = getenv("MUSE_SIM_UI");
-        muse_charm_set(ui && !strcmp(ui, "charm"));   /* as CONFIG_MUSE_UI_CHARM */
+        sim_charm();
     } else if (which && !strcmp(which, "w175")) {
+        sim_charm();
         s_board.name = "Waveshare S3 1.75C Simulator";
         s_board.oled = true;
         s_board.width = s_board.height = 466;

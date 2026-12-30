@@ -637,6 +637,7 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
  * put. A bend moves whole rows sideways, more the higher they are. */
 
 #define LIVE_MS   66    /* the still's poses come this often, at most */
+#define STREAM_MS 350   /* a decoder with no new picture this long has stopped */
 #define FADE_MS   240   /* one animation into the next */
 
 static uint16_t *s_live, *s_from;     /* drawn; what the fade started from */
@@ -649,6 +650,7 @@ static lv_area_t s_drawn;             /* the box the last pose filled */
 static charm_clip_kind_t s_clip = CHARM_CLIPS;   /* playing; CHARM_CLIPS: the still */
 static uint32_t s_clip_at;
 static int s_clip_i;
+static struct { const uint16_t *px; int w, h; uint32_t rev; } s_stream;   /* a decoder's picture, for one tick */
 
 void muse_charm_accent_set(uint32_t rgb)
 {
@@ -666,6 +668,14 @@ void muse_charm_clip_set(charm_clip_kind_t kind, const charm_clip_t *clip)
         s_clip = CHARM_CLIPS;
     }
     s_live_key = -1;
+}
+
+void muse_charm_stream_set(const uint16_t *px, int w, int h, uint32_t rev)
+{
+    s_stream.px = px;
+    s_stream.w = w;
+    s_stream.h = h;
+    s_stream.rev = px ? rev : 0;
 }
 
 uint16_t *muse_charm_live(const uint16_t *rest)
@@ -800,8 +810,16 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
     if (!s_live) {
         return;
     }
-    const uint16_t *frame = clip_now(mode, happy, now);
-    if (!frame && since < LIVE_MS) {
+    const uint16_t *frame = s_stream.px ? s_stream.px : clip_now(mode, happy, now);
+    /* The decoder rests while there's voice to hear or play, and stops when memory is short: its last picture then
+     * moves as the still does. */
+    static uint32_t stream_rev, stream_at;
+    if (s_stream.rev != stream_rev) {
+        stream_rev = s_stream.rev;
+        stream_at = now;
+    }
+    bool rests = s_stream.px && (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING || now - stream_at > STREAM_MS);
+    if ((!frame || rests) && since < LIVE_MS) {
         return;
     }
     s_live_at = now;
@@ -818,7 +836,7 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
     level = level < 0 ? 0 : level > 1 ? 1 : level;
     float lean = 0, tall = 1 + 0.012f * wave(now, 3800);   /* breathing */
     float ease = 0.25f;
-    if (frame) {   /* it moves by itself: only the voice adds to it */
+    if (frame && !rests) {   /* it moves by itself: only the voice adds to it */
         tall = 1 + (mode == MUSE_MODE_SPEAKING ? 0.035f * level : 0);
         ease = 0.5f;
     } else {
@@ -858,12 +876,14 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
     }
     int key = (int)((((uint32_t)(lroundf(s_lean * 4) + 128) & 255) << 23) ^ ((uint32_t)lroundf(s_tall * 1000 + 100) << 14) ^
                     ((uint32_t)lroundf(s_zoom * 500) << 5) ^ (uint32_t)lroundf(s_aside + 64) ^
-                    ((uint32_t)(frame ? s_clip_i + 1 : 0) * 2654435761u >> 1));
+                    ((s_stream.px ? s_stream.rev : (uint32_t)(frame ? s_clip_i + 1 : 0)) * 2654435761u >> 1));
     if (key == s_live_key && !s_fading) {
         return;
     }
     s_live_key = key;
-    lv_area_t c, box = frame ? pose(frame, s_clips[s_clip].w, s_clips[s_clip].h, s_zoom, s_aside, s_lean, 1 + s_tall, fade)
+    lv_area_t c, box = s_stream.px ? pose(frame, s_stream.w, s_stream.h, s_zoom * CHARM_CLIP_PX / s_stream.w, s_aside, s_lean,
+                                          1 + s_tall, fade)
+                       : frame ? pose(frame, s_clips[s_clip].w, s_clips[s_clip].h, s_zoom, s_aside, s_lean, 1 + s_tall, fade)
                              : pose(rest, PANEL, PANEL, s_zoom, s_aside, s_lean, 1 + s_tall, fade);
     if (!fade) {
         s_fading = false;

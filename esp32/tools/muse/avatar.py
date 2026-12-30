@@ -533,14 +533,14 @@ def copy_tree(dest):
 # board.sh: test_profile_env_follows_board_sh runs board.sh's own code to check it.
 PROFILE_ENV = (("MUSE_VIDEO", "-video"), ("MUSE_CAMERA", "-camera"), ("MUSE_WAKEWORD", "-wakeword"),
                ("MUSE_CALLS", "-calls"), ("MUSE_AEC", "-aec"), ("MUSE_HID", "-hid"), ("MUSE_APPS", "-apps"), ("MUSE_CJK", "-cjk"),
-               ("MUSE_MIRROR", "-mirror"), ("MUSE_AVATAR_RENDERING", "-avatar-rendering"), ("MUSE_BENCH", "-bench"),
+               ("MUSE_MIRROR", "-mirror"), ("MUSE_AVATAR_RENDERING", "-avatar-rendering"), ("MUSE_CHARM", "-charm"), ("MUSE_BENCH", "-bench"),
                ("MUSE_POWER_TEST", "-power-test"))
 
 
 def profile_on(var):
     """Whether board.sh takes the build option `var`: MUSE_BENCH only at 1, the others when set and not empty."""
     value = os.environ.get(var)
-    return value == "1" if var in ("MUSE_BENCH", "MUSE_AVATAR_RENDERING") else bool(value)
+    return value == "1" if var in ("MUSE_BENCH", "MUSE_AVATAR_RENDERING", "MUSE_CHARM") else bool(value)
 
 
 def build_dir(key, root=ROOT):

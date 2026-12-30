@@ -981,7 +981,13 @@ static void build_charm(const muse_home_geom_t *g)
     lv_label_set_text(s_title, "");
 
     int talk = muse_charm_key_deg(muse_board->talk_hint.x, muse_board->talk_hint.y);
-    int speaker = muse_charm_key_deg(muse_board->speaker_hint.x, muse_board->speaker_hint.y);
+    /* A board without a speaker key (the Waveshare 1.75C): across from Talk. */
+    muse_button_hint_t spk = muse_board->speaker_hint;
+    if (!spk.x && !spk.y) {
+        spk.x = -muse_board->talk_hint.x;
+        spk.y = muse_board->talk_hint.y;
+    }
+    int speaker = muse_charm_key_deg(spk.x, spk.y);
     if (muse_board->audio_init || muse_board->mic_init) {
         s_talk = muse_charm_rim(s_root, talk, 30, MUSE_ICON_MIC, muse_board->rim_talk_blue ? CHARM_BLUE : CHARM_YELLOW);
         for (size_t i = 0; i < sizeof(HOLD_EVENTS) / sizeof(HOLD_EVENTS[0]); i++) {

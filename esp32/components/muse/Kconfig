@@ -60,7 +60,7 @@ menu "Muse"
 
     config MUSE_AVATAR_ANIMATIONS
         bool "Experimental phone-avatar clip playback"
-        depends on MUSE_AVATAR_SYNC && (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32S31 || IDF_TARGET_ESP32P4)
+        depends on (MUSE_AVATAR_SYNC || (MUSE_UI_CHARM && MUSE_AVATAR_FACE && MUSE_PIXEL_AVATAR)) && (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32S31 || IDF_TARGET_ESP32P4)
         default n
         help
             Adds bounded local H.264 clip packs to My Muse, rendered in the
@@ -70,6 +70,9 @@ menu "Muse"
             MP4 assets. Missing interactive clips keep the personal image with
             local feedback. This does not provide a personal face or mouth rig.
             No camera view, Wi-Fi listener, or video transport is enabled.
+            On the charm home (MUSE_UI_CHARM) the clips are drawn in place of
+            the avatar face's still, whose digest binds the pack: a new look
+            hides the old look's clips. No avatar sync is needed there.
 
     config MUSE_AVATAR_CALL_PLAYBACK
         bool "Keep avatar clips moving during voice calls (experimental)"
@@ -727,7 +730,7 @@ menu "Muse"
     config MUSE_UI_PANEL_TYPE
         bool "UI type drawn at the panel's size"
         depends on MUSE_ENABLED && !MUSE_UI_FREEINK
-        depends on MUSE_BOARD_M5STACK_STOPWATCH || MUSE_BOARD_ESP_MOSAICO || MUSE_BOARD_SENSECAP_WATCHER || MUSE_BOARD_WAVESHARE_C6_18
+        depends on MUSE_BOARD_M5STACK_STOPWATCH || MUSE_BOARD_WAVESHARE_S3_175C || MUSE_BOARD_ESP_MOSAICO || MUSE_BOARD_SENSECAP_WATCHER || MUSE_BOARD_WAVESHARE_C6_18
         default n
         help
             The home, Settings and passcode screens in Montserrat Medium
@@ -735,14 +738,14 @@ menu "Muse"
             instead of LVGL's built-in Montserrat sizes. The board's
             overlay turns it on. Flash: the set takes about 105 KB on the
             Waveshare C6 1.8 (368 px), 107 KB on the SenseCAP Watcher
-            (412 px), 120 KB on the StopWatch (466 px) and 134 KB on the
+            (412 px), 120 KB on the StopWatch and the Waveshare S3 1.75C (466 px) and 134 KB on the
             ESP-Mosaico (480 px). Without it the home's time is LVGL's
             Montserrat 28, or Montserrat 48 where a board's overlay turns
             LV_FONT_MONTSERRAT_48 on (about 94 KB).
 
     config MUSE_UI_CHARM
         bool "The charm home"
-        depends on MUSE_BOARD_M5STACK_STOPWATCH && MUSE_UI_PANEL_TYPE && MUSE_GADGET_BLE_AUDIO && !MUSE_REALTIME_VOICE
+        depends on (MUSE_BOARD_M5STACK_STOPWATCH || MUSE_BOARD_WAVESHARE_S3_175C) && MUSE_UI_PANEL_TYPE && MUSE_GADGET_BLE_AUDIO && !MUSE_REALTIME_VOICE
         default n
         help
             Another look for the home (muse_charm.h): the clock at the top,

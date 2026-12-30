@@ -44,6 +44,9 @@
 # MUSE_CJK=1 adds devices/sdkconfig.muse-cjk (Chinese, Japanese and Korean
 # captions) in build-muse-<profile>-cjk/.
 # MUSE_AVATAR_RENDERING=1 adds avatar sync and pixel rendering in its own build directory.
+# MUSE_CHARM=1 adds the board's devices/sdkconfig.muse-<profile>-charm (the charm
+# home, with the account's character and its animations) in
+# build-muse-<profile>-gadget-charm/. On the board's gadget profile.
 # MUSE_MIRROR=1 adds the cable mirror in build-muse-<profile>-mirror/.
 # mosaico (Espressif ESP-Mosaico, ESP32-S31) builds with ESP-IDF master
 # (IDF_EXPORT_S31) and Espressif's esp-mosaico-utils (MOSAICO_UTILS), and
@@ -218,6 +221,14 @@ fi
 if [ "${MUSE_AVATAR_RENDERING:-}" = 1 ]; then
     case $target in esp32s3|esp32p4) ;; *) echo "avatar rendering requires an S3 or P4 UI board" >&2; exit 2 ;; esac
     B=$B-avatar-rendering; defaults="$defaults;devices/sdkconfig.muse-avatar-rendering"
+fi
+if [ "${MUSE_CHARM:-}" = 1 ]; then
+    [ -f "devices/sdkconfig.muse-$profile-charm" ] || { echo "no charm overlay for $board" >&2; exit 1; }
+    [ -z "${extra:-}" ] || { echo "MUSE_CHARM is the charm home on the gadget profile: build s3-gadget" >&2; exit 2; }
+    [ -z "${MUSE_CALLS:-}" ] || { echo "MUSE_CHARM takes calls through the phone: it doesn't build with MUSE_CALLS" >&2; exit 2; }
+    # The charm home needs the gadget overlay's BLE audio and avatar face.
+    [ -n "${gadget:-}" ] || defaults="$defaults;devices/sdkconfig.muse-$profile-gadget"
+    B=$B-charm; defaults="$defaults;devices/sdkconfig.muse-$profile-charm"
 fi
 if [ "${MUSE_BENCH:-}" = 1 ]; then   # only 1: MUSE_BENCH=0 is no bench
     B=$B-bench; defaults="$defaults;devices/sdkconfig.muse-bench"

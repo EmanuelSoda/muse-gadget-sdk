@@ -97,6 +97,9 @@ extern uint16_t muse_pixel_cell_rgb565(int x, int y) __attribute__((weak));
 #elif CONFIG_MUSE_PIXEL_AVATAR
 /* The avatar face's pixel pack, without avatar sync: drawn where Pixel Muse is. */
 #include "muse_pixel_avatar.h"
+#if CONFIG_MUSE_AVATAR_ANIMATIONS
+#include "muse_avatar_motion.h"   /* the charm home's clips */
+#endif
 #if CONFIG_MUSE_UI_THEME
 #include "muse_theme_policy.h"
 #endif
@@ -4909,6 +4912,39 @@ static void update_status(muse_mode_t mode, float now)
     update_power(now);
 }
 
+/* The avatar face's clips on the charm home (muse_avatar_motion.h): the picture now, held until the tick has drawn it. */
+static const void *charm_motion_begin(muse_mode_t mode)
+{
+#if CONFIG_MUSE_AVATAR_ANIMATIONS && !CONFIG_MUSE_AVATAR_SYNC
+    const muse_pose_t pose = { .mode = mode, .level = s_level, .happy = muse_state_happiness(),
+                               .working = mode == MUSE_MODE_THINKING };
+    muse_avatar_motion_tick(&pose);
+    const muse_avatar_image_t *image = muse_avatar_motion_acquire();
+    muse_charm_stream_set(image ? image->data.pixels : NULL, image ? image->data.width : 0,
+                          image ? image->data.height : 0, image ? image->revision : 0);
+    if (image) {
+        muse_avatar_motion_seen(image->revision);
+    }
+    return image;
+#else
+    (void)mode;
+    return NULL;
+#endif
+}
+
+static void charm_motion_end(const void *motion)
+{
+#if CONFIG_MUSE_AVATAR_ANIMATIONS && !CONFIG_MUSE_AVATAR_SYNC
+    const muse_avatar_image_t *image = motion;
+    muse_charm_stream_set(NULL, 0, 0, 0);
+    if (image) {
+        image->release(image);
+    }
+#else
+    (void)motion;
+#endif
+}
+
 /* The charm home's turn, once a frame has the face still and uncovered. */
 static void charm_turn(muse_mode_t mode)
 {
@@ -4936,9 +4972,11 @@ static void charm_turn(muse_mode_t mode)
         bool waiting = mode == MUSE_MODE_SPEAKING && muse_voice_reply_waiting();   /* a reply to come isn't speech */
         charm_place_t place = page ? CHARM_AT_REPLY : muse_charm_listening() ? CHARM_AT_TALK
                               : muse_home_charm_open() ? CHARM_AT_CONTROLS : CHARM_AT_REST;
+        const void *motion = charm_motion_begin(waiting ? MUSE_MODE_IDLE : mode);
         muse_charm_live_tick(s_face_bg, s_face_bg_buf,
                              call && mode != MUSE_MODE_SPEAKING ? MUSE_MODE_LISTENING : waiting ? MUSE_MODE_IDLE : mode,
                              place, s_level, muse_state_happiness());
+        charm_motion_end(motion);
     }
 }
 

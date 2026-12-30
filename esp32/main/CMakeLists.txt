@@ -396,6 +396,11 @@ if(CONFIG_MUSE_AVATAR_SYNC)
 elseif(CONFIG_MUSE_PIXEL_AVATAR)
     # The avatar face's pixel pack (pixel_avatar.c) keeps its pack on "files".
     target_sources(${COMPONENT_LIB} PRIVATE "avatar_files.c")
+    if(CONFIG_MUSE_AVATAR_ANIMATIONS)
+        # ...and the charm home's clips (face_motion.c), with the console their tool talks to.
+        target_sources(${COMPONENT_LIB} PRIVATE "face_motion.c" "avatar_identity.c" "avatar_request.c"
+                       "avatar_clip_refs.c" "avatar_motion_console.c")
+    endif()
     idf_component_get_property(avatar_littlefs joltwallet__littlefs COMPONENT_LIB)
     target_link_libraries(${COMPONENT_LIB} PRIVATE ${avatar_littlefs})
 endif()

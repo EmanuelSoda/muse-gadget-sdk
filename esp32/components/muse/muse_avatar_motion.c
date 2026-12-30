@@ -25,6 +25,9 @@
 #include "freertos/idf_additions.h"
 #include <stdatomic.h>
 #include <stdint.h>
+#if CONFIG_MUSE_UI_CHARM && CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+#include "muse_call.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,6 +74,7 @@ static atomic_uint s_yields;
 static atomic_size_t s_held;   /* what the worker holds that a yield frees: pack, scratch, decoder */
 static atomic_size_t s_pending;   /* a frame made and waiting for its time, not yet on show */
 static atomic_int s_want=-1;
+static atomic_int s_once=-1;   /* a clip played once over idle: a tap's, on the charm home */
 static atomic_uint s_preview;
 static atomic_int_fast64_t s_preview_until;
 static atomic_int_fast64_t s_last_ui;
@@ -104,6 +108,14 @@ static bool video_open(void) {
 static bool call_playback(muse_mode_t mode) {
     return CONFIG_MUSE_AVATAR_CALL_PLAYBACK && muse_voice_in_call() &&
            (mode==MUSE_MODE_LISTENING || mode==MUSE_MODE_SPEAKING);
+}
+/* A call through the phone, on the charm home: its sound has the CPU, whatever the mode says. */
+static bool phone_call(void) {
+#if CONFIG_MUSE_UI_CHARM && CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+    return muse_call_active();
+#else
+    return false;
+#endif
 }
 static bool voice_busy(void) {
     muse_mode_t mode=muse_state_mode(NULL);
@@ -147,7 +159,7 @@ void muse_avatar_motion_bind(const uint8_t source[32],const uint8_t binding[32])
         s_bound=bound;s_epoch++;
         old=s_frame;s_frame=NULL;
         if(bound) {memcpy(s_source,source,32);memcpy(s_binding,binding,32);}
-        atomic_store(&s_failed,false);atomic_store(&s_coverage,0);
+        atomic_store(&s_failed,false);atomic_store(&s_coverage,0);atomic_store(&s_once,-1);
     }
     portEXIT_CRITICAL(&s_guard);
     if(old)release_frame(&old->view);
@@ -294,7 +306,7 @@ static void run(void *arg) {
         bool in_call_playback=call_playback(mode);
         bool paused=muse_state_asleep() || now-atomic_load(&s_last_ui)>200000 || want<0 ||
                     ((mode==MUSE_MODE_LISTENING || mode==MUSE_MODE_SPEAKING) && !in_call_playback) ||
-                    mode==MUSE_MODE_OFF || atomic_load(&s_installing);
+                    mode==MUSE_MODE_OFF || phone_call() || atomic_load(&s_installing);
         if(paused) {
             admission_since=0;
             if(!paused_since)paused_since=now;
@@ -336,7 +348,7 @@ static void run(void *arg) {
         const uint8_t *data;uint32_t size;
         if(frame==pack.clip[clip].frames) {
             /* No prediction across loop boundaries; every clip starts with an IDR. */
-            if(!pack.clip[clip].loop) {atomic_store(&s_want,MUSE_CLIP_IDLE);continue;}
+            if(!pack.clip[clip].loop) {atomic_store(&s_once,-1);atomic_store(&s_want,MUSE_CLIP_IDLE);continue;}
             muse_vdec_close(dec);dec=NULL;continue;
         }
         /* Call playback stretches the timeline to the paced rate instead of
@@ -440,9 +452,17 @@ void muse_avatar_motion_tick(const muse_pose_t *pose) {
     int clip=pose->mode==MUSE_MODE_BOOT && (coverage&(1u<<MUSE_CLIP_WAKING))?MUSE_CLIP_WAKING:
         pose->mode==MUSE_MODE_THINKING && pose->working>0 && (coverage&(1u<<MUSE_CLIP_WORKING))?MUSE_CLIP_WORKING:MUSE_CLIP_IDLE;
     if(pose->mode==MUSE_MODE_IDLE && pose->happy<=0.01f && esp_timer_get_time()<atomic_load(&s_preview_until)) clip=(int)atomic_load(&s_preview);
+#if CONFIG_MUSE_UI_CHARM
+    /* A tap: the character waves (its waking clip), once. */
+    static bool tapped;
+    if(pose->happy>0.01f && !tapped && (coverage&(1u<<MUSE_CLIP_WAKING)))atomic_store(&s_once,MUSE_CLIP_WAKING);
+    tapped=pose->happy>0.01f;
+    if(pose->mode!=MUSE_MODE_IDLE)atomic_store(&s_once,-1);
+    else if(atomic_load(&s_once)>=0)clip=atomic_load(&s_once);
+#endif
     atomic_store(&s_want,clip);atomic_store(&s_last_ui,esp_timer_get_time());
     if(((pose->mode==MUSE_MODE_LISTENING || pose->mode==MUSE_MODE_SPEAKING) && !call_playback(pose->mode)) ||
-       pose->mode==MUSE_MODE_OFF || atomic_load(&s_installing))return;
+       pose->mode==MUSE_MODE_OFF || phone_call() || atomic_load(&s_installing))return;
     portENTER_CRITICAL(&s_guard);bool bound=s_bound;portEXIT_CRITICAL(&s_guard);
     if(bound && !atomic_load(&s_failed) && !atomic_load(&s_yields) && esp_timer_get_time()>=atomic_load(&s_retry_after)) {
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18 || CONFIG_MUSE_BOARD_WAVESHARE_S3_175 || CONFIG_MUSE_BOARD_WAVESHARE_S3_175C
@@ -469,9 +489,10 @@ void muse_avatar_motion_status(void) {
     unsigned retained=s_frame?(unsigned)s_frame->view.data.width*s_frame->view.data.height*2:0;
     unsigned revision=s_frame?s_frame->view.revision:0;
     portEXIT_CRITICAL(&s_guard);
-    printf("@avatar_motion {\"enabled\":%s,\"running\":%s,\"failed\":%s,\"coverage\":%u,\"clip\":%d,\"frames\":%u,\"ui_frames\":%u,\"decode_us\":%u,\"peak_decode_us\":%u,\"errors\":%u,\"pack_bytes\":%u,\"pack_frame_bytes\":%u,\"upload_bytes\":%u,\"retained_bytes\":%u,\"frame_revision\":%u,\"late_frames\":%u,\"decoded_frames\":%u,\"skipped_frames\":%u,\"parity_complete\":false}\n",
+    printf("@avatar_motion {\"enabled\":%s,\"running\":%s,\"failed\":%s,\"coverage\":%u,\"clip\":%d,\"frames\":%u,\"ui_frames\":%u,\"decode_us\":%u,\"peak_decode_us\":%u,\"errors\":%u,\"pack_bytes\":%u,\"pack_frame_bytes\":%u,\"upload_bytes\":%u,\"retained_bytes\":%u,\"frame_revision\":%u,\"late_frames\":%u,\"decoded_frames\":%u,\"skipped_frames\":%u,\"psram_free\":%u,\"sram_free\":%u,\"parity_complete\":false}\n",
         atomic_load(&s_enabled)?"true":"false",atomic_load(&s_running)?"true":"false",atomic_load(&s_failed)?"true":"false",
-        atomic_load(&s_coverage),atomic_load(&s_want),atomic_load(&s_frames),atomic_load(&s_ui_frames),atomic_load(&s_dec_us),atomic_load(&s_peak_us),atomic_load(&s_errors),atomic_load(&s_loaded),atomic_load(&s_allocated),upload,retained,revision,atomic_load(&s_late),atomic_load(&s_decoded),atomic_load(&s_skipped));
+        atomic_load(&s_coverage),atomic_load(&s_want),atomic_load(&s_frames),atomic_load(&s_ui_frames),atomic_load(&s_dec_us),atomic_load(&s_peak_us),atomic_load(&s_errors),atomic_load(&s_loaded),atomic_load(&s_allocated),upload,retained,revision,atomic_load(&s_late),atomic_load(&s_decoded),atomic_load(&s_skipped),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)heap_caps_get_free_size(MUSE_SIMD_CAPS));
 }
 static void upload_release(void) {
     heap_caps_free(s_upload);s_upload=NULL;s_upload_size=s_upload_offset=0;

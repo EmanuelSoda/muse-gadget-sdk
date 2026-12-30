@@ -27,6 +27,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -83,21 +84,25 @@ def request(board, command, prefix):
             time.sleep(min(4, 0.25 * 2**attempt))
 
 
+def wait_online(b):
+    deadline=time.monotonic()+90
+    while True:
+        status=b.status() or {}
+        link=status.get('device',{}).get('link',{})
+        if not link.get('paired'):
+            raise RuntimeError('A paired gadget must answer status before export')
+        if link.get('state')=='Online': break
+        if time.monotonic()>deadline: raise TimeoutError('Waiting for the paired Muse connection')
+        b.drain(0.5)
+
+
 def export_clips(port, target, kinds):
     import chat
     target = Path(target)
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     with chat.Board(port) as b:
         b.write(b'w')  # An explicit export is foreground maintenance.
-        deadline=time.monotonic()+90
-        while True:
-            status=b.status() or {}
-            link=status.get('device',{}).get('link',{})
-            if not link.get('paired'):
-                raise RuntimeError('A paired gadget must answer status before export')
-            if link.get('state')=='Online': break
-            if time.monotonic()>deadline: raise TimeoutError('Waiting for the paired Muse connection')
-            b.drain(0.5)
+        wait_online(b)
         manifest = json.loads(request(b, 'avatar.assets', '@avatar_assets '))
         manifest['files']={}
         partial=target/'export-checkpoint.json'
@@ -271,6 +276,87 @@ def install(port, path):
         print(receive(b, '@avatar_motion '))
 
 
+def find_ffmpeg():
+    """ffmpeg on PATH, else the one the imageio-ffmpeg package brings."""
+    found = shutil.which('ffmpeg')
+    if found: return found
+    try:
+        import imageio_ffmpeg
+    except ImportError:
+        raise RuntimeError('ffmpeg is needed: install it, or run "python3 -m pip install imageio-ffmpeg"') from None
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def convert_to_fit(directory, output, kinds, edge, fps, ffmpeg, limit):
+    """convert(), at the best quality whose pack is at most `limit` bytes."""
+    for crf in (20, 23, 26, 29, 32):
+        try:
+            convert(directory, output, kinds, edge, fps, ffmpeg, crf)
+        except ValueError as error:
+            if 'Pack exceeds' not in str(error): raise
+            continue
+        if Path(output).stat().st_size <= limit: return
+    raise ValueError('The clips do not fit %d bytes: use a lower --fps or --edge' % limit)
+
+
+def face_state(b):
+    """The board's "face?" line as a dict, its words after "last=" whole."""
+    line, _, last = request(b, 'face?', '@face pick=').partition(' last=')
+    state = dict(word.split('=', 1) for word in line.split() if '=' in word)
+    state['last'] = last
+    return state
+
+
+def look_at_face(b, seconds=120):
+    """Has the board look at the account's picture now, and waits until it has it."""
+    before = int(face_state(b)['runs'])
+    b.write_line('face.check')
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        b.drain(2)
+        state = face_state(b)
+        if int(state['runs']) > before and state['worker'] == 'none':
+            if state['src'] != 'avatar':
+                raise RuntimeError("The board doesn't have the account's picture yet: " + state['last'])
+            return
+    raise TimeoutError("The board hasn't looked at the account's picture: " + state['last'])
+
+
+def wait_playing(b, seconds=60):
+    """Until the installed animations play. They need the home on show, with nobody talking."""
+    b.write(b'w')
+    first = None
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        state = json.loads(request(b, 'avatar.motion', '@avatar_motion '))
+        if first is None: first = state['frames']
+        if state['frames'] > first:
+            print(json.dumps({'playing': True, 'decode_us': state['decode_us'], 'psram_free': state['psram_free']}))
+            return
+        b.drain(2)
+    raise RuntimeError('Installed, but not playing: the home may be covered, or memory short '
+                       '(%(psram_free)d bytes of PSRAM and %(sram_free)d of internal RAM free). '
+                       'Smaller animations need less: --edge 192 --max-kb 256' % state)
+
+
+def update_charm(port, limit, edge, fps):
+    """The charm home's animations in one go: the picture is looked at first, since a pack belongs to one picture."""
+    import chat
+    ffmpeg = find_ffmpeg()
+    with chat.Board(port) as b:
+        b.write(b'w')
+        wait_online(b)
+        look_at_face(b)
+    with tempfile.TemporaryDirectory(prefix='muse-charm-') as tmp:   # the account's videos: gone afterwards
+        pack = str(Path(tmp) / 'charm.mav')
+        kinds = ['idle', 'waking', 'working']
+        export_clips(port, tmp, kinds)
+        convert_to_fit(tmp, pack, kinds, edge, fps, ffmpeg, limit)
+        install(port, pack)
+    with chat.Board(port) as b:
+        wait_playing(b)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
@@ -283,10 +369,15 @@ def main():
     for p in (exp, conv):
         p.add_argument('--clips', nargs='+', choices=KINDS, default=['idle', 'waking', 'working'])
     inst = sub.add_parser('install'); inst.add_argument('--port', required=True); inst.add_argument('pack')
+    charm = sub.add_parser('charm', help="export, convert and install the charm home's animations in one go")
+    charm.add_argument('--port', required=True)
+    charm.add_argument('--edge', type=int, default=240); charm.add_argument('--fps', type=int, default=12)
+    charm.add_argument('--max-kb', type=int, default=384, help='largest pack, which stays in PSRAM (default: 384)')
     a = parser.parse_args()
     if a.action == 'export': export_clips(a.port, a.directory, a.clips)
     elif a.action == 'convert': convert(a.directory, a.output, a.clips, a.edge, a.fps, a.ffmpeg,a.crf,a.unbound)
     elif a.action == 'install': install(a.port, a.pack)
+    elif a.action == 'charm': update_charm(a.port, a.max_kb * 1024, a.edge, a.fps)
 
 
 if __name__ == '__main__':

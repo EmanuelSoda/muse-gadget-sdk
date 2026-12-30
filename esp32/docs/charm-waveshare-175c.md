@@ -1,0 +1,65 @@
+# The charm on the Waveshare ESP32-S3-Touch-AMOLED-1.75C
+
+The charm home (`esp32/components/muse/muse_charm.h`) on Waveshare's round 1.75C, SKU 33691 with a battery or 33692
+without: your own Muse's character fills the screen, moving, and a tap brings the clock, Talk, Speaker and Call.
+
+> [!WARNING]
+> **Not yet run on a real board.** The firmware builds and the screens are tested in the simulator at the board's
+> 466 × 466. Speed, memory in use, sound, touch, battery life and calls have to be checked on the hardware.
+
+## Install
+
+Set up ESP-IDF v6.0.3 and put your SDK token in its own file, as in [the ESP32 README](../README.md) (Build). Never
+paste the token anywhere else. An image built with it holds it, so don't share the image. Then, in `esp32/`, with the
+board on USB:
+
+```sh
+MUSE_CHARM=1 tools/muse/board.sh build s3-gadget
+MUSE_CHARM=1 tools/muse/board.sh flash s3-gadget
+```
+
+Pair it in the Muse app as any gadget. Your character's picture comes by itself a little after the first connection.
+
+### Its animations
+
+The app's videos are too large for the board to decode, so a computer makes small ones from them and installs them
+over USB. They come through the board's own connection to your Muse: no token is copied to the computer, and the
+videos are deleted from it afterwards. With the board paired, online and on USB (`tools/muse/ports.py` lists its port):
+
+```sh
+python3 -m pip install imageio-ffmpeg     # unless you have ffmpeg
+python3 tools/muse/avatar_clips.py charm --port /dev/cu.usbmodemXXXX
+```
+
+Run it again after you change your character. The new picture shows by itself within about ten minutes of being
+changed on another device; the old character's animations stop then, and until the new ones are installed the still
+picture breathes, looks around and moves with the voice.
+
+## Buttons
+
+| | |
+|---|---|
+| Top | hold to talk |
+| Bottom, short press | sleep or wake |
+| Bottom, 1.5 s | power off |
+| Bottom, twice | Bluetooth setup |
+
+## What differs from the charm on a Mac
+
+- **Animations** are 240 px at 12 pictures a second, drawn at 400 px: softer and less fluid than the Mac's 400 px at
+  24. `--fps` and `--edge` change them.
+- **While you talk and while Muse answers** the last picture moves with the voice in place of a video: the board
+  leaves its processor to the sound then, and in calls.
+- **Calls** go through the Muse app on a phone nearby, over Bluetooth. The charm home doesn't build with live calls
+  over Wi-Fi (`MUSE_CALLS=1`).
+- **If memory runs short**, the animations stop and the picture moves by itself instead. Playing needs about 1.4 MB of
+  free PSRAM with a 384 KB pack at 240 px (the pack, the decoder and its pictures, and 512 KB kept for the rest), and
+  56 KB of internal RAM. How much this board has left is not known yet. `avatar.motion` on the USB console says what is
+  free and playing; `avatar_clips.py charm --edge 192 --max-kb 256` needs about 1.1 MB.
+
+## To check on the first board
+
+1. It starts, pairs, and shows the character. `face?` on the console: `src=avatar`, `last=` without an error.
+2. `avatar.motion` after installing the animations, for the pictures a second and skipped ones.
+3. Talk by the top button and on the screen, a long reply, then a call through the phone.
+4. An hour on battery with the screen on, and a night asleep.

@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The charm home (MUSE_SIM_UI=charm) as the StopWatch shows it: the character
+"""The charm home (MUSE_SIM_UI=charm) as the StopWatch and the Waveshare 1.75C show it: the character
 alone, the rim controls for a while after a tap, the account's picture cut from
 its background, its animations, and the red mic ring wherever the sound wave
 isn't on show."""
@@ -43,10 +43,10 @@ def picture(path, background):
     path.write_bytes(b"P6\n%d %d\n255\n" % (SIZE, SIZE) + data)
 
 
-def render(folder, scenario):
+def render(folder, scenario, board="stopwatch"):
     text, shot = folder / "scenario.txt", folder / "shot.ppm"
     text.write_text(BASE + scenario)
-    env = dict(os.environ, MUSE_SIM_BOARD="stopwatch", MUSE_SIM_UI="charm", SDL_VIDEODRIVER="dummy")
+    env = dict(os.environ, MUSE_SIM_BOARD=board, MUSE_SIM_UI="charm", SDL_VIDEODRIVER="dummy")
     subprocess.run([SIMULATOR, "--headless", "--scenario", text, "--run-ms", "700", "--screenshot", shot],
                    env=env, check=True, capture_output=True, timeout=60)
     raw = shot.read_bytes()
@@ -92,6 +92,12 @@ def main():
         near(at(WAVE), (0x20, 0xC0, 0x40), "the sound wave in a call, in the Muse's color")
         ring = at(RING)
         assert not (ring[0] > 180 and ring[1] < 90), f"the meter and the red ring both: {ring}"
+        # The Waveshare 1.75C: Talk by its upper key, on the right, and Speaker, which has no key, across from it.
+        at = render(folder, face + "advance=500\n", "w175")
+        near(at((416, 155)), YELLOW, "the 1.75C's Talk")
+        near(at((50, 155)), BLUE, "the 1.75C's Speaker")
+        near(at((233, 400)), FIGURE, "the 1.75C's character")
+        near(render(folder, face + ALONE, "w175")((416, 155)), (0, 0, 0), "the 1.75C's Talk at rest")
         # Two pictures, a second each: the character plays them, and works in its own.
         clip, work = folder / "clip.rgb565", folder / "work.rgb565"
         clip.write_bytes(b"\x00\xf8" * 10000 + b"\xe0\x07" * 10000)

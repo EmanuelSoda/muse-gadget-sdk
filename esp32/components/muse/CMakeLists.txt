@@ -158,7 +158,7 @@ if(CONFIG_MUSE_ENABLED)
     # The v1.0 UI's type at the panel's size (muse_type.c, tools/muse/gen_ui_assets.py):
     # only the board's own set, with CONFIG_MUSE_UI_PANEL_TYPE.
     set(type_px "")
-    if(CONFIG_MUSE_BOARD_M5STACK_STOPWATCH)
+    if(CONFIG_MUSE_BOARD_M5STACK_STOPWATCH OR CONFIG_MUSE_BOARD_WAVESHARE_S3_175C)
         set(type_px 466)
     elseif(CONFIG_MUSE_BOARD_ESP_MOSAICO)
         set(type_px 480)

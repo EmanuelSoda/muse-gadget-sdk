@@ -41,6 +41,7 @@ static bool stop(uintptr_t unused) {
 }
 static void yield(void) {vTaskDelay(pdMS_TO_TICKS(20));}
 static const avatar_request_ops_t ops={noise_ctrl_req_open_gadget_api,noise_ctrl_req_cancel,alloc,heap_caps_free,esp_timer_get_time,yield,stop,NULL};
+#if CONFIG_MUSE_AVATAR_SYNC
 static bool source_key(const avatar_identity_t *id,uint8_t key[32]) {
     mbedtls_md_context_t ctx;mbedtls_md_init(&ctx);
     bool ok=!mbedtls_md_setup(&ctx,mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),0) && !mbedtls_md_starts(&ctx) &&
@@ -49,6 +50,7 @@ static bool source_key(const avatar_identity_t *id,uint8_t key[32]) {
         !mbedtls_md_update(&ctx,(const uint8_t *)id->revision,strlen(id->revision)) && !mbedtls_md_finish(&ctx,key);
     mbedtls_md_free(&ctx);return ok;
 }
+#endif
 static bool same_source(void) {
     uint8_t key[32],binding[32];
     return avatar_sync_motion_keys(key,binding) && !memcmp(key,s_key,32);
@@ -81,7 +83,14 @@ static void export_task(void *arg) {
         }
         avatar_request_release(r);
         if(ok) {
-            if(source_key(&s_refs->identity,s_key) && same_source()) {
+#if CONFIG_MUSE_AVATAR_SYNC
+            bool still=source_key(&s_refs->identity,s_key) && same_source();
+#else
+            /* The avatar face keys a pack by its stored picture (face_motion.c). */
+            uint8_t binding[32];
+            bool still=avatar_sync_motion_keys(s_key,binding);
+#endif
+            if(still) {
                 unsigned mask=0;char hex[65];
                 for(unsigned i=0;i<MUSE_AVATAR_CLIPS;i++) if(s_refs->path[i][0])mask|=1u<<i;
                 for(unsigned i=0;i<32;i++)sprintf(hex+i*2,"%02x",s_key[i]);

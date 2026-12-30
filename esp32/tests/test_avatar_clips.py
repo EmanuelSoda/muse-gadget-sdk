@@ -309,6 +309,19 @@ int main(int argc,char **argv) {
             path=Path(tmp)/'two-refs.h264';path.write_bytes(sps(2,2,num_ref_frames=2)+pps()+idr(4))
             self.run_harness(self.compile(tmp,harness,True),path)
 
+    def test_charm_pack_drops_quality_until_it_fits(self):
+        sizes={20:900,23:700,26:500}
+        tried=[]
+        def convert(directory,output,kinds,edge,fps,ffmpeg,crf):
+            tried.append(crf)
+            if crf==20:raise ValueError('Pack exceeds 1 MiB; select fewer clips')
+            Path(output).write_bytes(bytes(sizes.get(crf,500)))
+        with tempfile.TemporaryDirectory() as tmp,mock.patch.object(clips,'convert',convert):
+            out=Path(tmp)/'pack'
+            clips.convert_to_fit(tmp,out,['idle'],240,12,'ffmpeg',600)
+            self.assertEqual((tried,out.stat().st_size),([20,23,26],500))
+            with self.assertRaises(ValueError):clips.convert_to_fit(tmp,out,['idle'],240,12,'ffmpeg',100)
+
     def test_converter_rejects_invalid_bounds(self):
         for edge,fps in ((241,16),(240,25),(0,16),(240,0)):
             with self.assertRaises(ValueError):clips.make_pack(bytes(32),{'idle':[b'123456']},edge,fps)

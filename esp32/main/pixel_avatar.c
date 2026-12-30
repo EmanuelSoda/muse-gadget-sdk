@@ -29,6 +29,9 @@
 #if !CONFIG_MUSE_AVATAR_SYNC
 #include "mg_face.h"
 #endif
+#if CONFIG_MUSE_AVATAR_ANIMATIONS && !CONFIG_MUSE_AVATAR_SYNC
+#include "face_motion.h"
+#endif
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "mbedtls/md.h"
@@ -89,7 +92,8 @@ static bool pixel_source(void) {return true;}
 #else
 #define PIXEL_WORKER_PARKS 0
 #endif
-#if PIXEL_WORKER_PARKS && !CONFIG_MUSE_WASM_APPS
+/* Clips read the volume on their own task, outside the cache mutex too. */
+#if PIXEL_WORKER_PARKS && !CONFIG_MUSE_WASM_APPS && !CONFIG_MUSE_AVATAR_ANIMATIONS
 #define PIXEL_FILES_UNMOUNT 1
 #else
 #define PIXEL_FILES_UNMOUNT 0
@@ -472,6 +476,21 @@ static bool cache_save_locked(const uint8_t *bytes,size_t size,const uint8_t own
     files_done();
     return ok;
 }
+/* The avatar face's clips show for the key a pack would: the stored picture's, while its owner is known. */
+static void clips_follow(void) {
+#if CONFIG_MUSE_AVATAR_ANIMATIONS && !CONFIG_MUSE_AVATAR_SYNC
+    uint8_t key[32];unsigned epoch;bool again;
+    do {   /* again when another task changed it meanwhile: the older key mustn't be the last one said */
+        portENTER_CRITICAL(&s_guard);
+        epoch=s_epoch;
+        bool have=s_have_owner && s_have_identity && !s_clear_pending;
+        if(have)memcpy(key,s_identity,32);
+        portEXIT_CRITICAL(&s_guard);
+        face_motion_source(have?key:NULL);
+        portENTER_CRITICAL(&s_guard);again=epoch!=s_epoch;portEXIT_CRITICAL(&s_guard);
+    } while(again);
+#endif
+}
 void muse_pixel_avatar_identity(const uint8_t source[32]) {
     /* NULL means the still fallback is temporarily absent. Only explicit owner
      * invalidation/clear may erase authoritative generation knowledge. */
@@ -484,6 +503,7 @@ void muse_pixel_avatar_identity(const uint8_t source[32]) {
         if(!matches_locked(s_model))old=replace_locked(NULL);
     }
     portEXIT_CRITICAL(&s_guard);release_model(old);
+    clips_follow();
     if(changed) {atomic_fetch_or(&s_jobs,JOB_RELOAD);kick();}
 }
 void muse_pixel_avatar_identity_unavailable(void) {
@@ -494,6 +514,7 @@ void muse_pixel_avatar_identity_unavailable(void) {
     s_identity_required=true;s_have_identity=false;
     model_t *old=s_model && !s_model->local?replace_locked(NULL):NULL;if(changed)s_epoch++;
     portEXIT_CRITICAL(&s_guard);release_model(old);
+    clips_follow();
     if(changed) {atomic_fetch_or(&s_jobs,JOB_RELOAD);kick();}
 }
 /* An export between its context check and the print that follows it (export_print): set before the check, cleared
@@ -509,7 +530,7 @@ void muse_pixel_avatar_journal_changed(void) {
      * erase an authoritative online mismatch and reopen its stale cache. */
     portENTER_CRITICAL(&s_guard);
     s_have_owner=false;s_have_local_owner=false;s_epoch++;model_t *old=replace_locked(NULL);
-    portEXIT_CRITICAL(&s_guard);release_model(old);
+    portEXIT_CRITICAL(&s_guard);release_model(old);clips_follow();
     atomic_fetch_or(&s_jobs,JOB_RELOAD);kick();
 }
 void muse_pixel_avatar_invalidate(void) {
@@ -519,7 +540,7 @@ void muse_pixel_avatar_invalidate(void) {
      * reopen a pack already known to be stale. */
     portENTER_CRITICAL(&s_guard);
     s_have_owner=false;s_have_local_owner=false;s_epoch++;model_t *old=replace_locked(NULL);
-    portEXIT_CRITICAL(&s_guard);release_model(old);
+    portEXIT_CRITICAL(&s_guard);release_model(old);clips_follow();
     atomic_fetch_or(&s_jobs,JOB_RELOAD);kick();
 }
 void muse_pixel_avatar_source_changed(void) {
@@ -547,7 +568,7 @@ void muse_pixel_avatar_clear(void) {
     portENTER_CRITICAL(&s_guard);
     s_clear_pending=true;s_have_identity=false;s_identity_required=false;s_clear_epoch=++s_epoch;model_t *old=replace_locked(NULL);
     atomic_fetch_or(&s_jobs,JOB_CLEAR|JOB_RELOAD);
-    portEXIT_CRITICAL(&s_guard);release_model(old);kick();
+    portEXIT_CRITICAL(&s_guard);release_model(old);clips_follow();kick();
 }
 static bool remove_cache_file(const char *path) {return !unlink(path) || errno==ENOENT;}
 /* A single production iteration is also exercised by a fake scheduler in host
@@ -567,6 +588,12 @@ static bool face_key_ask(void) {
     return false;
 }
 #endif
+/* The clips need the owner and the face's key even with the pixel style off, when nothing else would ask again. */
+static void clips_retry(void) {
+#if CONFIG_MUSE_AVATAR_ANIMATIONS && !CONFIG_MUSE_AVATAR_SYNC
+    atomic_fetch_or(&s_jobs,JOB_RELOAD);
+#endif
+}
 static void worker_step(worker_state_t *state) {
     bool local=atomic_load(&s_local_source);
 #if !CONFIG_MUSE_AVATAR_SYNC
@@ -633,7 +660,7 @@ static void worker_step(worker_state_t *state) {
     }
     portEXIT_CRITICAL(&s_guard);release_model(old);
     if(!valid_probe || have==OWNER_UNAVAILABLE) {
-        atomic_store(&s_status,valid_probe?"Memory pressure":"Owner changed");cache_unlock();return;
+        atomic_store(&s_status,valid_probe?"Memory pressure":"Owner changed");clips_retry();cache_unlock();return;
     }
 #if PIXEL_FACE_KEYED
     /* The face's key isn't known here (this probe changed the owner, or a token rotation forgot it): mg_face.c
@@ -643,7 +670,7 @@ static void worker_step(worker_state_t *state) {
     if(unkeyed) {
         if(!face_key_ask()) {
             /* The stored face couldn't be read: not "no face". Asked again after the backoff; nothing settles. */
-            atomic_store(&s_status,"Reading the face");cache_unlock();return;
+            atomic_store(&s_status,"Reading the face");clips_retry();cache_unlock();return;
         }
         /* The reload a published key asks for is this step's load, below (any job after this keeps its bit). */
         atomic_fetch_and(&s_jobs,~(unsigned)JOB_RELOAD);state->next=0;
@@ -652,6 +679,7 @@ static void worker_step(worker_state_t *state) {
         portEXIT_CRITICAL(&s_guard);
     }
 #endif
+    clips_follow();   /* this probe may have found the owner a key waited for */
     if(changed) {state->next=0;state->delay_s=1;}
     if(can_load && !loaded && !busy() && esp_timer_get_time()>=state->next) {
         bool absent;model_t *model=cache_load_locked(owner,local,&absent);

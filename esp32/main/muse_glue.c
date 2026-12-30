@@ -19,6 +19,9 @@
 #include "muse_stack.h"
 #include "muse_glue.h"
 #include "sdkconfig.h"
+#if CONFIG_MUSE_AVATAR_ANIMATIONS && !CONFIG_MUSE_AVATAR_SYNC
+#include "avatar_motion_console.h"
+#endif
 #if CONFIG_MUSE_AVATAR_SYNC
 #include "avatar_sync.h"
 #include "muse_avatar.h"
@@ -1165,6 +1168,12 @@ static bool glue_console_command(const char *line) {
     if (muse_pixel_avatar_console(line)) {
         return true;
     }
+#if CONFIG_MUSE_AVATAR_ANIMATIONS
+    // avatar.motion*, avatar.asset*: the charm home's clips (face_motion.c).
+    if (avatar_motion_console(line)) {
+        return true;
+    }
+#endif
 #endif
     // clock=UNIX_SECONDS[,OFFSET_MINUTES]: the time as a phone sets it
     // (device action set_unix_time, muse_clock.h), for a bench gadget with no

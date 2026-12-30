@@ -121,6 +121,11 @@ typedef struct {
     int w, h, n, ms;
 } charm_clip_t;
 void muse_charm_clip_set(charm_clip_kind_t kind, const charm_clip_t *clip);   /* the pixels stay the caller's */
+/* The same from a decoder, a picture at a time (the firmware's clips, muse_avatar_motion.h): w x h (RGB565), black
+ * around the character, drawn as large as a clip whatever its size. rev changes with the picture. The pixels are
+ * read by the next muse_charm_live_tick only; NULL: the still. */
+void muse_charm_stream_set(const uint16_t *px, int w, int h, uint32_t rev);
+#define CHARM_CLIP_PX 400   /* an animation's size on the panel, at rest */
 
 /* Where the character stands. */
 typedef enum {
@@ -175,6 +180,10 @@ typedef enum { CHARM_AT_REST, CHARM_AT_TALK, CHARM_AT_CONTROLS, CHARM_AT_REPLY }
 static inline void muse_charm_live_tick(lv_obj_t *i, const uint16_t *r, muse_mode_t m, charm_place_t p, float l, float h)
 {
     (void)i; (void)r; (void)m; (void)p; (void)l; (void)h;
+}
+static inline void muse_charm_stream_set(const uint16_t *p, int w, int h, uint32_t r)
+{
+    (void)p; (void)w; (void)h; (void)r;
 }
 static inline void muse_charm_thumb_set(const uint16_t *f) { (void)f; }
 static inline void muse_charm_thumb_forget(void) { }
