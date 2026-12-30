@@ -34,6 +34,8 @@ from musegadget.link_client import LinkSession  # noqa: E402
 from musegadget.noise import ApplicationResponse, BodyChunk, ServiceFrame, ServiceType  # noqa: E402
 from test_link_client import FakeVm, Pipe  # noqa: E402
 from test_send_and_wait import ANSWER  # noqa: E402
+from test_streaming import chunk, connected  # noqa: E402
+from test_voice_call import TONE, admit, cavd, hangup, line  # noqa: E402
 
 SIMULATOR = REPO / "esp32/simulator/build/muse_simulator"
 IDENTITY = {"ok": True, "result": {"name": "Juniper", "avatar": {
@@ -195,6 +197,73 @@ def test_a_question_is_answered_with_the_muses_picture_voice_and_words(tmp_path,
     asyncio.run(asyncio.wait_for(scenario(), 40))
 
 
+class CallAudio:
+    """A microphone that hears a tone, and a speaker that keeps what it's given."""
+
+    def __init__(self):
+        self.played, self.closed = bytearray(), False
+
+    async def frames(self):
+        while True:
+            yield TONE
+            await asyncio.sleep(0.04)
+
+    def write(self, pcm):
+        self.played += pcm
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+async def hang_up(vm, media, start):
+    """hangup(), after the microphone's own frames."""
+    next_frame = vm.next_frame
+
+    async def skipping():
+        while True:
+            frame = await next_frame()
+            if frame.kind != "body_chunk" or b"input_audio_buffer.append" not in (frame.value.data or b""):
+                return frame
+    vm.next_frame = skipping
+    await hangup(vm, media, start)
+
+
+@pytest.mark.parametrize("by", ["person", "nothing to call with"])
+def test_the_call_button_makes_a_live_call(by, tmp_path, monkeypatch):
+    async def scenario():
+        window, audio = Screen(tmp_path), CallAudio()
+        gadget, session, _ = make(window, tmp_path, monkeypatch)
+        monkeypatch.setattr(gadget, "_open_audio", lambda: audio)
+        if by != "person":   # pressed before the charm is connected
+            gadget._call_button(True)
+            await gadget._call_task
+            assert window.told == [("call", "failed")]
+            return
+        session.registered.set()
+        async with connected(register_device=False) as (call_session, vm, _):
+            ran = asyncio.Event()
+
+            async def already_running(stop):
+                await stop.wait()
+                ran.set()
+            monkeypatch.setattr(call_session, "run", already_running)
+            monkeypatch.setattr(gadget, "_call_session", lambda: call_session)
+            gadget._call_button(True)
+            media, start = await admit(vm, device_id=gadget.identity.node_id)
+            await until(lambda: ("call", "live") in window.told)
+            await chunk(vm, media, line(cavd()))
+            await until(lambda: bytes(audio.played) == TONE)
+            gadget._call_button(False)
+            await hang_up(vm, media, start)
+            await asyncio.gather(gadget._call_task, return_exceptions=True)
+            assert window.told == [("call", "connecting"), ("call", "live"), ("call", "ended")]
+            assert audio.closed and ran.is_set()
+    asyncio.run(asyncio.wait_for(scenario(), 20))
+
+
 def test_the_apps_list_the_name_and_it_goes_out_whole():
     from test_identity import _app_gadget_id   # how the Muse apps read a name
     ident = identity.Identity("02:00:00:ab:cd:ef")
@@ -250,6 +319,17 @@ def test_the_real_window_records_a_held_talk(tmp_path):
             assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (16000, 1, 2)
             assert w.getnframes() > 4800
         assert int(loudest) < 40   # the dummy microphone's silence
+
+        window.set(face="idle")
+        await asyncio.sleep(1)
+        window.set(stroke="405,305")   # the green Call button, held
+        await until(lambda: ("call", "1") in heard)
+        window.set(stroke="up")
+        window.set(call="connecting")
+        window.set(call="live")
+        await asyncio.sleep(0.5)
+        window.set(call="ended")
+        await until(lambda: ("call", "0") in heard)
         await window.close()
         await listener
     asyncio.run(asyncio.wait_for(scenario(), 40))

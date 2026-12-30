@@ -28,7 +28,9 @@ it), then opens pairing for 10 minutes and prints the steps for the phone.
 macOS asks to let Charm preview use Bluetooth, and later the terminal app the
 microphone.
 
-In the window, hold Space or the character to talk. Text typed in the terminal
+In the window, hold Space or the character to talk. Hold the green Call button
+for a live call, and press End call to finish; calls need `sounddevice`
+(`pip install "sounddevice>=0.5,<1"`). Text typed in the terminal
 is sent as a message. Messages go to your main Muse chat.
 
 The pairing and the token are kept in `~/Library/Application Support/Muse Charm`,
@@ -41,7 +43,9 @@ the Muse app too.
   advertises as `MG-XXXXX`; the apps list gadgets by that prefix too. It can't
   advertise the manufacturer data other gadgets send, and the phone may show
   the Mac's own name.
-- Turns are held-to-talk voice notes. Live calls aren't supported.
+- In a call the microphone is shut while Muse talks, so its voice isn't heard as
+  yours: wait for it to finish. A call ends after a minute without speech, or
+  after 30 minutes. It has no video.
 
 ## Tests
 

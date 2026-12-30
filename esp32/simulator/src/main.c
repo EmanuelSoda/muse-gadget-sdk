@@ -1235,6 +1235,7 @@ static int event_watch(void *userdata, SDL_Event *event)
 /* MUSE_SIM_BRIDGE=DIR: the window is another program's face (mac/charm.py). It takes scenario lines on stdin while
  * it runs, and says on stdout what the person does: "@talk 1" as Talk (Space, or the control on the screen) goes
  * down, then "@voice FILE LOUDEST" with what the microphone heard, or "@voice none", as it comes up; "@sound 0|1".
+ * "@call 1" and "@call 0" as the person starts and ends a Live call; the program answers with call=.
  * The microphone is open only while Talk is held. "ready=true" lets a turn start. */
 #define MIC_HZ 16000
 #define MIC_MAX_S 60
@@ -1373,9 +1374,14 @@ static void bridge_tick(const char *dir)
     if (talking && s_mic_dev) {
         mic_pull();
     }
-    if (down != talking && (talking || s_bridge_ready)) {
+    if (down != talking && (talking || (s_bridge_ready && !muse_call_active()))) {
         talking = down;
         bridge_talk(dir, down);
+    }
+    static bool calling;
+    if (muse_call_active() != calling) {
+        calling = !calling;
+        printf("@call %d\n", calling);
     }
     if (muse_settings_speaker_on() != sound) {
         sound = !sound;

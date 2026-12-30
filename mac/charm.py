@@ -51,12 +51,15 @@ LOG = Path.home() / "Library/Logs/Muse Charm.log"
 os.environ.setdefault("MUSEGADGET_STATE_DIR", str(STATE))
 sys.path.insert(0, str(REPO / "linux/src"))
 
-from musegadget import config, identity, pair, tls  # noqa: E402
+from musegadget import __version__, config, identity, muse_api, pair, server_hosts, tls  # noqa: E402
 from musegadget.ble_framing import CHUNK_STAGGER_S, MAX_PACKET_BYTES  # noqa: E402
 from musegadget.ble_setup import BluetoothUnavailable  # noqa: E402
-from musegadget.link_client import Outcome  # noqa: E402
+from musegadget.link_client import DeviceDescription, LinkSession, Outcome  # noqa: E402
 from musegadget.muse_turn import MuseTurn  # noqa: E402
 from musegadget.service import Service, send_and_wait  # noqa: E402
+from musegadget.voice_audio import LiveAudio  # noqa: E402
+from musegadget.voice_call import (  # noqa: E402
+    TRANSPORT_READY_TIMEOUT_S, TranscriptDone, VoiceCall)
 
 log = logging.getLogger("charm")
 
@@ -64,6 +67,8 @@ TOKEN_PAGE = "https://gadgets.muse.ai/settings/sdk-tokens"
 PANEL = 466
 ANSWER_WAIT_S = 180
 PAGE_CHARS = 72          # what the reply page shows at once
+CALL_IDLE_S = 60         # a call nobody speaks in ends
+CALL_MAX_S = 30 * 60
 READ_S_PER_CHAR = 0.06   # a page without speech stays this long
 TICK_S = 0.05
 MAX_PICTURE_BYTES = 8 * 1024 * 1024
@@ -348,15 +353,18 @@ class Charm(Service):
 
     window: Window
     _turn = None
+    _call_task = None
+    _vm = None
     _sound = True
 
     async def serve(self, session, vm, stop) -> Outcome:
+        self._vm = vm
         running = asyncio.ensure_future(session.run(stop))
         live = asyncio.ensure_future(self._live(session))
         try:
             return await running
         finally:
-            for task in (live, self._turn):
+            for task in (live, self._turn, self._call_task):
                 if task is not None:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
@@ -408,6 +416,8 @@ class Charm(Service):
                 wav = Path(path).read_bytes()
                 Path(path).unlink()
                 self.ask(lambda s: s.send_voice(wav, output_modality=self._modality(), device="mcu-wearable"))
+            elif event == "call":
+                self._call_button(rest == "1")
             elif event == "sound":
                 self._sound = rest == "1"
             elif event == "error":
@@ -455,6 +465,85 @@ class Charm(Service):
         finally:
             if self._turn is None or self._turn is asyncio.current_task():   # else the next turn's own
                 self.window.set(level=0, caption="", face="idle")
+
+    def _call_button(self, on: bool) -> None:
+        running = self._call_task is not None and not self._call_task.done()
+        if on and not running:
+            self._stop_turn()
+            self._call_task = asyncio.ensure_future(self._call())
+        elif not on and running:
+            self._call_task.cancel()
+
+    async def _call(self) -> None:
+        """A live call, as `musegadget voice-call --live` makes it: on a session of its own beside the gadget's."""
+        audio = None
+        try:
+            if self._current is None or not self._current.registered.is_set():
+                raise ConnectionError("the charm isn't connected yet")
+            self.window.set(call="connecting")
+            print("Calling...", flush=True)
+            audio = await asyncio.to_thread(self._open_audio)
+            reason = await self._talk_live(audio)
+            print(f"Call ended ({reason}).", flush=True)
+            self.window.set(call="ended")
+        except asyncio.CancelledError:
+            print("Call ended.", flush=True)
+            self.window.set(call="ended")
+            raise
+        except Exception as exc:  # noqa: BLE001 - a call failing leaves the charm usable
+            log.info("call failed: %s", type(exc).__name__)
+            print(f"The call failed: {type(exc).__name__}: {exc}", flush=True)
+            self.window.set(call="failed")
+        finally:
+            if audio is not None:
+                audio.close()
+
+    def _open_audio(self):
+        charm = self
+
+        class Audio(LiveAudio):
+            def write(self, pcm: bytes) -> int:   # the Speaker control mutes a call too
+                return super().write(pcm if charm._sound else bytes(len(pcm)))
+        return Audio()
+
+    def _call_session(self) -> LinkSession:
+        pairing = config.pairing_state()[1] or {}
+        owner = config.pairing_owner(pairing)
+        return LinkSession(
+            noise_host=server_hosts.noise_host(pairing.get("noise_host")), vm_id=muse_api.vm_session_id(self._vm),
+            vm_auth_token=self._vm["vm_auth_token"], register_device=False,
+            device=DeviceDescription(self.identity.node_id, "Charm preview", __version__, {}),
+            run_command=self.executor.run, owner_guard=lambda: config.pairing_is(owner))
+
+    async def _talk_live(self, audio) -> str:
+        session, stop = self._call_session(), asyncio.Event()
+        connection = asyncio.ensure_future(session.run(stop))
+
+        def heard(event) -> None:
+            if isinstance(event, TranscriptDone):
+                print(f"Muse: {event.text}", flush=True)
+
+        try:
+            await session.wait_transport_ready(TRANSPORT_READY_TIMEOUT_S)
+            call = VoiceCall(session, device_id=self.identity.node_id, idle_timeout=CALL_IDLE_S,
+                             overall_timeout=CALL_MAX_S, on_event=heard)
+
+            async def live() -> None:
+                await call.ready.wait()
+                self.window.set(call="live")
+                print("You're in a call. Just talk; press End call to stop.", flush=True)
+
+            showing = asyncio.ensure_future(live())
+            try:
+                return await call.run(audio.frames(), audio, realtime_input=True)
+            finally:
+                showing.cancel()
+        finally:
+            stop.set()
+            done, _ = await asyncio.wait({connection}, timeout=3)
+            if not done:
+                connection.cancel()
+            await asyncio.gather(connection, return_exceptions=True)
 
     async def _speech(self, session, message_id: str) -> tuple[Path, list[float]] | None:
         mp3, wav = self.window.folder / "reply.mp3", self.window.folder / "reply.wav"
