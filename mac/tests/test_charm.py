@@ -275,6 +275,15 @@ def test_a_look_changed_elsewhere_shows_here_and_never_mixes_with_the_last(tmp_p
         muse.made["call"] = 1190
         await until(lambda: window.told[-1][0] == "clip.talk")
         assert len(list(tmp_path.glob("*.rgb565"))) == 2   # the old ones are gone
+
+        window.told.clear()
+        muse.made["picture"] = -90000   # a look from days ago, picked again, before its videos are back
+        await more_looks()
+        assert window.told[-1][0] == "avatar_face"
+        muse.made["idle"] = -89000
+        await until(lambda: window.told[-1][0] == "clip.idle")
+        await more_looks()
+        assert window.told[-1][0] == "clip.idle"
         stop.set()
         await served
         vm.cancel()

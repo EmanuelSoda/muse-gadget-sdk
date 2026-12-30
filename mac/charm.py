@@ -427,6 +427,8 @@ class Charm(Service):
     def __post_init__(self) -> None:
         super().__post_init__()
         self._shown = {}   # the playing animations: name -> (ETag, file)
+        self._past = {}    # the last look's: name -> ETag
+        self._past_until = 0.0
 
     async def serve(self, session, vm, stop) -> Outcome:
         self._vm = vm
@@ -481,6 +483,8 @@ class Charm(Service):
                   "Your Muse's own picture is the character now.", flush=True)
             log.info("character: a new picture")
             self._look, self._look_at = look.etag or "", look.modified
+            self._past = {name: etag for name, (etag, _) in self._shown.items()}
+            self._past_until = time.monotonic() + LOOK_LATE_S
             for name in list(self._shown):   # the last look's
                 self._drop(name)
             self.window.set(avatar_face=face)
@@ -495,8 +499,10 @@ class Charm(Service):
 
     async def _animation(self, session, name: str, url: str, crop: str) -> None:
         shown = self._shown.get(name)
-        # A new look's videos come a minute or more after its picture: until then these are the last look's.
-        video = await self._file(session, url, shown and shown[0], newer_than=self._look_at)
+        # A new look's videos come a minute or more after its picture: until then these are the last look's. By their
+        # dates, and by their ETags for an older look picked again, whose picture is older than any of them.
+        have = shown[0] if shown else self._past.get(name) if time.monotonic() < self._past_until else None
+        video = await self._file(session, url, have, newer_than=self._look_at)
         if not video:
             return
         self._clips += 1   # a new file each time: the window still plays the last one
