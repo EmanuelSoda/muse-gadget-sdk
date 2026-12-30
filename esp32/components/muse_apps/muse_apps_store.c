@@ -60,7 +60,11 @@
 static const char *TAG = "muse_apps_store";
 
 #define LABEL "apps"
-#define ROOT "/apps"
+#ifndef MUSE_APPS_ROOT   /* the simulator's: folders beside each other */
+#define MUSE_APPS_ROOT "/apps"
+#define MUSE_APPS_FILES_ROOT "/files"
+#endif
+#define ROOT MUSE_APPS_ROOT
 #define APP_MAX_BYTES (256 * 1024)
 #define FETCH_TIMEOUT_MS 30000
 #define TASK_STACK_BYTES 8192
@@ -75,7 +79,7 @@ static const char *TAG = "muse_apps_store";
 #define QUEUE_LEN 4
 
 #define FILES_LABEL "files"
-#define FILES_ROOT "/files"
+#define FILES_ROOT MUSE_APPS_FILES_ROOT
 #define FILE_MAX_BYTES (3 * 1024 * 1024)
 #define FILE_TIMEOUT_MS 240000        // a 3 MB file takes about a minute over Link
 #define FILE_SLACK 8192               // LittleFS's own blocks for a file

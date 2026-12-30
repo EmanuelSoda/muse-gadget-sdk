@@ -38,6 +38,8 @@
 #include "mgcommands.h"
 #include "muse_board.h"
 #include "muse_call.h"
+#include "cJSON.h"
+#include "muse_card.h"
 #include "muse_charm.h"
 #include "muse_home.h"
 #include "muse_link.h"
@@ -50,6 +52,10 @@
 #include "muse_subs.h"
 #include "muse_ui.h"
 #include "muse_options.h"
+#if CONFIG_MUSE_WASM_APPS
+#include "muse_app_view.h"
+#include "sim_apps.h"
+#endif
 #include "mg_haptic_test.h"
 #include "esp_heap_caps.h"
 #include "sim_board.h"
@@ -142,7 +148,13 @@ static void render_for(uint32_t duration_ms, bool real_time)
             step = FRAME_STEP_MS;
         }
         if (real_time) {
+#if CONFIG_MUSE_WASM_APPS
+            sim_apps_unlock();   /* the app's turn to draw */
             SDL_Delay(step);
+            sim_apps_lock();
+#else
+            SDL_Delay(step);
+#endif
             uint32_t now = SDL_GetTicks(), took = now - last;
             step = last && took < 250 ? took : step;
             last = now;
@@ -150,6 +162,10 @@ static void render_for(uint32_t duration_ms, bool real_time)
         sim_time_advance_us((int64_t)step * 1000);
         muse_call_poll();   /* the input task's part: a call no one answers */
         sim_haptics_poll(); /* the haptics engine's timer */
+#if CONFIG_MUSE_WASM_APPS
+        if (!real_time) sim_apps_yield();
+        sim_apps_poll();
+#endif
         lv_timer_handler();
         elapsed += step;
     }
@@ -811,6 +827,16 @@ static bool apply_setting(const char *key, const char *value, bool real_time)
         muse_state_set_caption("%s", value);
         return true;
     }
+    if (!strcmp(key, "screenshot")) {
+        return write_snapshot(value);
+    }
+    if (!strcmp(key, "card")) {   /* display.card's parameters */
+        cJSON *params = cJSON_Parse(value);
+        const char *wrong = muse_card_command(params);
+        cJSON_Delete(params);
+        if (wrong) fprintf(stderr, "card: %s\n", wrong);
+        return !wrong;
+    }
     if (!strcmp(key, "options")) {
         /* Each entry is a question of its own message, as Muse sends them: one folded doesn't swallow the next. */
         static unsigned questions;
@@ -1257,6 +1283,9 @@ static int event_watch(void *userdata, SDL_Event *event)
     }
     SDL_Keycode key = event->key.keysym.sym;
     if (down && key == SDLK_ESCAPE) {
+#if CONFIG_MUSE_WASM_APPS
+        if (muse_app_view_power()) return 1;   /* the power key: it closes an app */
+#endif
         s_quit = 1;
     } else if (down && key >= SDLK_F1 && key <= SDLK_F7) {
         static const muse_mode_t modes[] = {
@@ -1268,7 +1297,11 @@ static int event_watch(void *userdata, SDL_Event *event)
         select_mode(MUSE_MODE_IDLE);
         muse_state_make_happy();
     } else if (key == SDLK_SPACE && s_bridge) {
+#if CONFIG_MUSE_WASM_APPS
+        s_space = !sim_apps_button(down) && down;   /* an app's button first, as on a board */
+#else
         s_space = down;
+#endif
     } else if (key == SDLK_SPACE) {
         select_mode(down ? MUSE_MODE_LISTENING : MUSE_MODE_THINKING);
     } else if (down && (key == SDLK_PLUS || key == SDLK_EQUALS || key == SDLK_KP_PLUS)) {
@@ -1399,16 +1432,22 @@ static void bridge_talk(const char *dir, bool down)
 static void bridge_tick(const char *dir)
 {
     static bool talking, sound = true;
-    static char line[2048];
-    static size_t n;
-    char buf[512];
+    static char *line;
+    static size_t n, cap;
+    char buf[16384];
     ssize_t got = read(STDIN_FILENO, buf, sizeof(buf));
     if (got == 0) {
         s_quit = 1;   /* the other program is gone */
     }
     for (ssize_t i = 0; i < got; i++) {
+        if (n + 1 >= cap) {
+            char *more = realloc(line, cap + sizeof(buf));
+            if (!more) continue;
+            line = more;
+            cap += sizeof(buf);
+        }
         if (buf[i] != '\n') {
-            if (n < sizeof(line) - 1) line[n++] = buf[i];
+            line[n++] = buf[i];
             continue;
         }
         line[n] = '\0';
@@ -1420,6 +1459,9 @@ static void bridge_tick(const char *dir)
         *value++ = '\0';
         if (!strcmp(line, "ready")) {
             s_bridge_ready = !strcmp(value, "true");
+#if CONFIG_MUSE_WASM_APPS
+        } else if (sim_apps_line(line, value)) {
+#endif
         } else if (!apply_setting(line, value, true)) {
             printf("@error unknown setting %s\n", line);
         }
@@ -1540,6 +1582,11 @@ int main(int argc, char **argv)
     }
     SDL_AddEventWatch(event_watch, NULL);
     s_ready = true;
+#if CONFIG_MUSE_WASM_APPS
+    const char *apps = getenv("MUSE_SIM_APPS"), *apps_on = getenv("MUSE_SIM_APPS_ON");
+    sim_apps_lock();
+    if (apps) sim_apps_start(apps, apps_on && apps_on[0] == '1');
+#endif
 
     if (scenario && !run_scenario(scenario, !headless)) {
         return 2;
@@ -1556,6 +1603,9 @@ int main(int argc, char **argv)
             s_bridge = true;
             setvbuf(stdout, NULL, _IOLBF, 0);
             fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK);
+#if CONFIG_MUSE_WASM_APPS
+            sim_apps_offer();
+#endif
         }
         while (!s_quit) {
             if (demo && demo[0] == '1') demo_tick();

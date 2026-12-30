@@ -661,6 +661,8 @@ void muse_charm_accent_set(uint32_t rgb)
     }
 }
 
+uint32_t muse_charm_accent(void) { return s_accent; }
+
 void muse_charm_clip_set(charm_clip_kind_t kind, const charm_clip_t *clip)
 {
     s_clips[kind] = clip ? *clip : (charm_clip_t){ 0 };
@@ -803,6 +805,7 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
     static const struct { float zoom, aside; } PLACES[] = {
         [CHARM_AT_REST] = { 1, 0 }, [CHARM_AT_TALK] = { 0.9f, -26 },
         [CHARM_AT_CONTROLS] = { 0.68f, 0 }, [CHARM_AT_REPLY] = { 0.54f, 0 },
+        [CHARM_AT_CARD] = { 0.43f, 0 },
     };
     /* Its laptop reaches the animation's edge: that goes past the panel's. */
     static const float WORK_ZOOM = 1.1f, WORK_ASIDE = 15;

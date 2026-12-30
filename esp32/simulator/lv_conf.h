@@ -42,7 +42,7 @@
 #define LV_DRAW_SW_SUPPORT_I1 0
 #define LV_DRAW_SW_SUPPORT_L8 0
 #define LV_DRAW_SW_SUPPORT_AL88 0
-#define LV_DRAW_SW_SUPPORT_RGB888 0
+#define LV_DRAW_SW_SUPPORT_RGB888 1   /* devices/sdkconfig.muse-apps: a PNG without alpha */
 #define LV_DRAW_SW_SUPPORT_XRGB8888 0
 #define LV_DRAW_SW_SUPPORT_ARGB8888_PREMULTIPLIED 0
 
@@ -65,6 +65,8 @@
 #define LV_FONT_MONTSERRAT_20 1
 #define LV_FONT_MONTSERRAT_24 1   /* the home info line on panels >= 400 px, balanced with the time */
 #define LV_FONT_MONTSERRAT_28 1
+#define LV_FONT_MONTSERRAT_48 1   /* apps' largest (devices/sdkconfig.muse-apps), as is LodePNG */
+#define LV_USE_LODEPNG 1
 #define LV_FONT_UNSCII_8 1
 #define LV_FONT_UNSCII_16 1
 #define LV_FONT_DEFAULT &lv_font_montserrat_20

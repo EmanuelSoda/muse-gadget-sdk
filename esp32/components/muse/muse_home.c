@@ -32,6 +32,7 @@
 #include "muse_ble.h"
 #include "muse_board.h"
 #include "muse_charm.h"
+#include "muse_card.h"
 #include "muse_clock.h"
 #include "muse_icons.h"
 #include "muse_input.h"
@@ -535,6 +536,9 @@ static bool screen_talks(void)
  */
 static void happy_tap(void)
 {
+    if (muse_card_dismiss()) {
+        return;
+    }
     if (muse_state_mode(NULL) != MUSE_MODE_IDLE) {
         return;
     }
@@ -619,7 +623,8 @@ static void on_hold(lv_event_t *e)
         break;
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
-        if (code == LV_EVENT_RELEASED && s_press.down && !s_press.cancelled && !s_press.talking) {
+        if (code == LV_EVENT_RELEASED && s_press.down && !s_press.cancelled && !s_press.talking &&
+            !muse_card_dismiss()) {
             s_open_at = lv_tick_get();
             muse_input_note_touch_tap();   /* before the release goes out: the voice task bounces */
         }
