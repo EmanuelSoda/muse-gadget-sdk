@@ -128,6 +128,6 @@ the reply is then the app's to speak.
 4. Ask for the weather: the card shows, the character under it. With Run apps on, run an app twice: `app.status` says
    the memory it got, and `avatar.motion` that the animations came back.
 5. Upright with both buttons on the right, then turned to each side: the picture follows, a tap lands where it's drawn,
-   and Talk is beside the top button. In the light look, the
-   animations' speed: each picture's black edge is made paper as it plays, which the board does itself.
+   and Talk is beside the top button. In the light look, how fast the animations run: the
+   board turns each picture's black edge to paper as it plays.
 6. An hour on battery with the screen on, and a night asleep.

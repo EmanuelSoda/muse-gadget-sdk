@@ -962,8 +962,8 @@ static int smooth(const near_t *n, const uint8_t *of, int x, int y)
     return (a * (c - fy) + b * fy) / (c * c);
 }
 
-/* The black and the dim joined to the picture's sides become OUTSIDE, and to its bottom: between the legs. Only
- * in `in`, where there is some new. */
+/* The black and the dim joined to the picture's sides and top become OUTSIDE. From the bottom not: the character
+ * runs off it. Only in `in`, where there is some new. */
 static void outside_in(uint8_t *m, int w, int h, lv_area_t in)
 {
     bool changed = true;
@@ -976,7 +976,7 @@ static void outside_in(uint8_t *m, int w, int h, lv_area_t in)
             const uint8_t *next = up ? (y < h - 1 ? row + w : NULL) : y ? row - w : NULL;
             bool open = !in.x1 || row[in.x1 - 1] == OUTSIDE;
             for (int x = in.x1; x <= in.x2; x++) {
-                if (row[x] == DIM && (open || !next || next[x] == OUTSIDE)) {
+                if (row[x] == DIM && (open || (next ? next[x] == OUTSIDE : !up))) {
                     row[x] = OUTSIDE;
                     changed = true;
                 }
@@ -1079,7 +1079,14 @@ static bool on_paper(const uint16_t *src, uint16_t *dst, uint8_t *m, int w, int 
         }
     }
     for (int i = 0; i < w * h; i++) m[i] = cut ? src[i] ? SOLID : OUTSIDE : CHARM_EMPTY(src[i]) ? DIM : SOLID;
-    if (!cut) outside_in(m, w, h, (lv_area_t){ 0, 0, w - 1, h - 1 });
+    if (!cut) {   /* the gap between its legs is open to the bottom only; wider there, it's dark clothes */
+        uint8_t *row = m + (h - 1) * w;
+        for (int x = 0, end; x < w; x = end + 1) {
+            for (end = x; end < w && row[end] == DIM; end++) { }
+            if (end - x <= w / 8) memset(row + x, OUTSIDE, end - x);
+        }
+        outside_in(m, w, h, (lv_area_t){ 0, 0, w - 1, h - 1 });
+    }
     how_empty(n, once, m, w, h, (lv_area_t){ 0, 0, w - 1, h - 1 });
     /* A glow's dim part, into which the outside goes on. It has no color to speak of, unlike a red mitten's shade, and little
      * but the outside around, unlike the shade under a laptop. Inward from round to round. */
