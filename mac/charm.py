@@ -47,6 +47,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 STATE = Path.home() / "Library/Application Support/Muse Charm"
+LOG = Path.home() / "Library/Logs/Muse Charm.log"
 os.environ.setdefault("MUSEGADGET_STATE_DIR", str(STATE))
 sys.path.insert(0, str(REPO / "linux/src"))
 
@@ -553,9 +554,10 @@ def main() -> int:
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.ERROR, format="%(name)s: %(message)s")
-    config._make_dir(config.state_dir())
-    # Each step, for when one hangs; the client logs no tokens and nothing said.
-    steps = logging.FileHandler(config.state_dir() / "charm.log", mode="w")
+    # Each step, for when one hangs; the client logs no tokens and nothing said. Not in the state directory, which
+    # pairing clears.
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    steps = logging.FileHandler(LOG, mode="w")
     steps.setFormatter(logging.Formatter("%(asctime)s %(name)s: %(message)s"))
     for handler in logging.getLogger().handlers:
         handler.setLevel(logging.getLogger().level)
