@@ -103,7 +103,7 @@ types; replies show a few words at a time and are read aloud. Keep replies short
 
 - Hold Space or the character: talk. A click at the top shows the clock and the controls.
 - In an app, Esc leaves it, and so does holding Space for 2 seconds. Without one, Esc closes the window.
-- Settings: click the top, then drag sideways.
+- Settings: click the top, then the gear. Run apps is there.
 
 ## Limits
 

@@ -216,8 +216,9 @@ def switch(folder):
     bridge = Bridge(folder, apps_on=False, cwd=theirs)
     try:
         assert list(bridge.offers.get(timeout=20)) == ["display.card"]
-        bridge.set(page="settings")
-        time.sleep(1)
+        for at in ("233,60", "300,136"):   # as the guides say: the top, then the gear
+            bridge.set(tap=at)
+            time.sleep(1.2)
         bridge.set(press="apps")   # no Apps row yet
         until(lambda: "@press apps: not on the screen now" in list(bridge.said.queue), "answer about the hidden row")
         bridge.set(press="apps.on")

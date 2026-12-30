@@ -35,7 +35,7 @@ No card for chat, opinions or long explanations.
 
 For something to use (a timer, a counter, a game, a list to tick), write a
 small app. This needs `app.run`: if it isn't listed, ask the owner to turn on
-Run apps in the charm's Settings.
+Run apps in the charm's Settings (tap the top of the screen, then the gear).
 
 1. Read `workspace/gadgets/sdk/MUSE.md` among your files: how to build one. If
    it's missing, ask the owner to open the charm on their Mac, with Run apps

@@ -108,8 +108,8 @@ answer. Muse chooses when a card helps, and just talks when none does.
 
 Ask for something to use, such as "make me a tea timer" or "count my glasses of
 water", and Muse can write a small app, build it on its own computer and run it on
-the charm. First turn on **Run apps**: click the top of the screen, drag sideways to
-Settings, then Apps. It is off until you do, and Muse then hears of it by itself.
+the charm. First turn on **Run apps**: click the top of the screen, then the gear,
+and scroll down to it. It is off until you do, and Muse then hears of it by itself.
 
 | Do this | For |
 |---|---|
