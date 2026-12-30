@@ -188,7 +188,7 @@ class Muse(FakeVm):
 
 def make(window, tmp_path, monkeypatch):
     monkeypatch.setenv("MUSEGADGET_STATE_DIR", str(tmp_path / "state"))
-    gadget = charm.Charm(identity=identity.load_or_create(), executor=charm.NoCommands(), guide=charm.GUIDE,
+    gadget = charm.Charm(identity=identity.load_or_create(), executor=charm.WindowCommands(), guide=charm.GUIDE,
                          display_name="Charm preview", model_id="charm-preview", model_name="Charm preview (Mac)")
     gadget.window = window
     to_device, to_vm = asyncio.Queue(), asyncio.Queue()
@@ -430,8 +430,69 @@ def test_a_call_says_which_app_it_is(tmp_path, monkeypatch):
     assert "app_id=hatch-web" in gadget._call_session()._url   # else Muse answers 400, voice_app_id_required
 
 
-def test_muse_can_run_nothing():
-    assert charm.NoCommands().run("system.run", {"command": "id"})["ok"] is False
+def test_muse_runs_only_what_the_window_offers():
+    commands = charm.WindowCommands()
+    commands.offer('{"display.card": {}}')
+    for name in ("system.run", "file.read", "display.card 1\nface"):
+        assert commands.run(name, {"command": "id"})["ok"] is False
+
+
+def test_the_guide_is_the_boards_and_fits():
+    from musegadget import device_guide
+    device_guide.check(charm.GUIDE)
+    for word in ("display.card", "app.install", charm.APP_GUIDE_PATH, "## Limits"):
+        assert word in charm.GUIDE
+
+
+@pytest.mark.skipif(not SIMULATOR.exists(), reason="the simulator isn't built")
+def test_muse_shows_a_card_and_apps_wait_for_the_owner(tmp_path, monkeypatch):
+    """The real window, asked over the real link: a card, an app's file from the VM, and what Run apps changes."""
+    async def run():
+        monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+        monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+        window = charm.Window([str(SIMULATOR)], tmp_path)
+        gadget, session, muse = make(window, tmp_path, monkeypatch)
+        commands = gadget.executor
+        commands.window, commands.loop, commands.changed = window, asyncio.get_running_loop(), gadget.connect_again
+        window.env.update(MUSE_SIM_APPS=str(charm.apps_folder()), MUSE_SIM_APPS_ON="1")
+        await window.open()
+        screen = asyncio.ensure_future(gadget.run_window())
+        await asyncio.wait_for(commands.ready.wait(), 20)
+        assert {"display.card", "app.run", "app.install"} <= set(gadget.describe().commands)
+        served = asyncio.ensure_future(muse.serve())
+        living = asyncio.ensure_future(gadget.serve(session, {}, asyncio.Event()))
+        await session.wait_registered(20)
+        try:
+            card = await asyncio.to_thread(gadget.run_command, "display.card", {"tag": "Milan", "value": "18\u00b0"})
+            assert card["ok"], card
+            wrong = await asyncio.to_thread(gadget.run_command, "display.card", {})
+            assert not wrong["ok"]
+            muse.disk["workspace/gadgets/apps/none/app.wasm"] = b"no app" * 5000
+            await asyncio.sleep(0.5)   # the window hears it is online
+            ran = await asyncio.to_thread(gadget.run_command, "app.run", {"path": "workspace/gadgets/apps/none"})
+            assert ran["error"]["code"] in ("refused", "invalid_app"), ran   # read whole, over the link
+            await until(lambda: charm.APP_GUIDE_PATH in muse.disk)
+            assert muse.disk[charm.APP_GUIDE_PATH] == charm.APP_GUIDE.read_bytes()
+            commands.offer('{"display.card": {}}')   # turned off in Settings
+            assert (await asyncio.wait_for(living, 10)) is charm.Outcome.CLOSED   # and connects again
+        finally:
+            for task in (screen, served, living):
+                task.cancel()
+            await window.close()
+    asyncio.run(run())
+
+
+def test_run_apps_is_kept_and_forgotten_with_the_pairing(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSEGADGET_STATE_DIR", str(tmp_path))
+
+    async def events():
+        yield "apps", "1"
+    gadget = charm.Charm(identity=identity.load_or_create(), executor=charm.WindowCommands(), guide=charm.GUIDE,
+                         display_name="Charm preview", model_id="charm-preview", model_name="Charm preview (Mac)")
+    gadget.window = type("W", (), {"events": staticmethod(events)})()
+    assert not charm.apps_on()
+    asyncio.run(gadget.run_window())
+    assert charm.apps_on()
 
 
 @pytest.mark.parametrize("url", ["https://elsewhere.example/a.png", "//elsewhere.example/a", "/api/other/a", 5])
@@ -471,7 +532,7 @@ def test_the_real_window_records_a_held_talk(tmp_path):
         await asyncio.sleep(0.6)
         window.set(stroke="up")
         await asyncio.sleep(0.6)
-        assert heard == [("away", "")], "Talk before the charm is connected: only a word on the screen"
+        assert [e for e in heard if e[0] != "commands"] == [("away", "")], "Talk before the charm is connected: only a word on the screen"
         window.set(ready=True)
         window.set(stroke=talk)
         await until(lambda: ("talk", "1") in heard)

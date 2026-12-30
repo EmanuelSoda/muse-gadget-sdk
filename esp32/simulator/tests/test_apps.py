@@ -61,14 +61,21 @@ class Bridge:
             elif word == "@commands":
                 self.offers.put(json.loads(rest))
             elif word == "@vm":
-                self._vm(*rest.split(" "))
+                self._vm(*rest.split(" ", 4))
             else:
                 self.said.put(line.strip())
 
-    def _vm(self, number, verb, path, headers, _body):
+    def _vm(self, number, verb, path, body, headers):
         head = json.loads(headers)
         head = dict(zip(head[::2], head[1::2]))
         file = self.vm / unquote(path.removeprefix("/fs/raw/"))
+        if path == "/fs/upload":   # an app's saved state
+            parts = base64.b64decode(body).split(b"\r\n--")
+            fields = {p.partition(b'name="')[2].partition(b'"')[0].decode(): p.partition(b"\r\n\r\n")[2] for p in parts}
+            file = self.vm / fields["path"].decode()
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(fields["file"])
+            return self.set(vmreply=f"{number} 200 1 {base64.b64encode(b'{}').decode()}")
         if verb != "GET" or not file.is_file():
             return self.set(vmreply=f"{number} 404 1 -")
         first, last = map(int, head["Range"].removeprefix("bytes=").split("-"))
@@ -104,9 +111,10 @@ class Bridge:
 
 def until(true, what, seconds=10):
     end = time.monotonic() + seconds
-    while not true():
+    while not (got := true()):
         assert time.monotonic() < end, f"no {what}"
         time.sleep(0.05)
+    return got
 
 
 def build(folder, example, name):
@@ -141,6 +149,7 @@ def commands(folder):
 def apps(folder):
     timer = build(folder, "timer", "timer")
     build(folder, "stopwatch_lvgl", "watch")
+    build(folder, "water", "water")
     bridge = Bridge(folder)
     try:
         assert {"display.card", "app.run", "app.install"} <= set(bridge.offers.get(timeout=20))
@@ -151,6 +160,15 @@ def apps(folder):
             assert bridge.ok("app.status")["state"] == "running"
             time.sleep(0.5)
             assert bridge.shot(app) != home, f"{app} doesn't show"
+        bridge.ok("app.run", path="workspace/gadgets/apps/water")   # the charm's style: a tap drinks a glass
+        time.sleep(0.5)
+        for _ in range(3):
+            bridge.set(tap="233,200")
+            time.sleep(0.3)
+        time.sleep(0.6)
+        bridge.shot("water")
+        state = until(lambda: list(bridge.vm.rglob("state/water/water")), "saved state")[0]
+        until(lambda: state.read_bytes()[4] == 3, "third glass")
         bridge.ok("app.stop")
         assert bridge.ok("app.status")["state"] == "idle"
         bridge.ok("app.install", path=timer, id="timer", name="Tea timer")
@@ -171,7 +189,7 @@ def apps(folder):
         bridge.close()
     bridge = Bridge(folder)   # kept over a restart
     try:
-        assert [a["id"] for a in bridge.ok("app.list")["apps"]] == ["timer"]
+        until(lambda: [a["id"] for a in bridge.ok("app.list")["apps"]] == ["timer"], "installed app")
         bridge.ok("app.remove", id="timer")
         assert not bridge.ok("app.list")["apps"]
     finally:

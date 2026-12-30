@@ -735,6 +735,61 @@ As C defines, for an app:
 #define STYLE_VIOLET 0x7E639F
 #define STYLE_GOLD 0xC7A252
 
+### Charm style
+
+For a gadget whose guide calls it a charm, use this look in place of the
+Style above, so an app feels like part of the charm. It is black, bright and
+sparse: one thing at a time, readable at arm's length, with a little charm.
+
+- **Background** pure black (0x000000), all of it: the screen's edge
+  disappears. No ring, no panel, no frame, no gradient.
+- **Tag** at the top, y about `h / 9`: one or two words in capitals saying
+  what this is (WATER, TEA TIMER, THIS WEEKEND). `FONT_16`,
+  `P_TEXT_LETTER_SPACE` 2, in the app's accent, on a pill of the same colour
+  at about a third of its brightness, 14 px of padding at the sides and 5 above and
+  below.
+- **The point**, under it: one large value in `FONT_48`, or two or three
+  centred lines in `FONT_28` or `FONT_20`, pure white (0xFFFFFF). Secondary
+  words in 0xB9BAC6. Few words: what a friend would say, not a report.
+- **Something alive** in the lower part, y from about `h * 6 / 10` down, where the
+  charm's character stands at home: one simple drawn object that shows the
+  state (a cup that fills, a candle that burns down, a plant that grows), in
+  the accent, moving gently when something changes. It says how far along
+  things are, instead of a progress bar.
+- **Colours**, one accent per app and white: yellow 0xFFC83D, blue 0x5AAEFF,
+  green 0x35C77B, red 0xF0525A, pink 0xFF86AD, violet 0x9D86FF. Pick by
+  meaning; red only for something wrong or ending.
+- **Touch**: a tap anywhere does the main thing; a long press undoes it or
+  resets. If there must be buttons, at most two, as filled pills in the accent
+  with dark text (0x1A1204), at least 64 px high, near the lower edge and
+  inside the circle.
+- **Motion**: 300 to 500 ms, `EASE_OUT`; a small `EASE_OVERSHOOT` when
+  something is achieved. Still when nothing happens.
+- Never lists of settings, tables, menus or small print. If it needs more
+  than one screen, make it a swipe, and three screens at most.
+
+```c
+/* The tag: small spaced capitals in a pill of the same color, dark. */
+static int32_t tag(const char *text, int32_t color, int32_t y)
+{
+    int32_t dark = (color >> 2 & 0x3F3F3F) + (color >> 4 & 0x0F0F0F);
+    int32_t pill = ui_create(W_LABEL, UI_ROOT);
+    ui_set_text(pill, P_TEXT, text);
+    ui_set(pill, P_TEXT_FONT, FONT_16);
+    ui_set(pill, P_TEXT_LETTER_SPACE, 2);
+    ui_set(pill, P_TEXT_COLOR, color);
+    ui_set(pill, P_BG_COLOR, dark);
+    ui_set(pill, P_BG_OPA, 255);
+    ui_set(pill, P_RADIUS, RADIUS_CIRCLE);
+    ui_set(pill, P_PAD_LEFT, 14);
+    ui_set(pill, P_PAD_RIGHT, 12);
+    ui_set(pill, P_PAD_TOP, 5);
+    ui_set(pill, P_PAD_BOTTOM, 5);
+    ui_align(pill, ALIGN_TOP_MID, 0, y);
+    return pill;
+}
+```
+
 ## gadget.h
 
 <!-- BEGIN gadget.h -->

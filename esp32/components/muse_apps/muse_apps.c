@@ -40,6 +40,9 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "muse_app_view.h"
+#if CONFIG_MUSE_AVATAR_ANIMATIONS
+#include "muse_avatar_motion.h"
+#endif
 #include "muse_apps_flash.h"
 #include "muse_apps_priv.h"
 #include "muse_apps_wamr_mem.h"
@@ -862,6 +865,26 @@ static void on_view_exit(int reason)
     wake();
 }
 
+/* A character's animations hold about 1.4 MB of PSRAM (muse_avatar_motion.h). An app covers them: they stop for as
+ * long as one is loaded, and what they held counts for its budget. */
+static void clips_rest(bool rest)
+{
+#if CONFIG_MUSE_AVATAR_ANIMATIONS
+    static bool resting;   /* the app task's */
+    if (rest == resting) {
+        return;
+    }
+    resting = rest;
+    if (!muse_avatar_motion_yield(rest)) {
+        ESP_LOGW(TAG, "the character's animations are still stopping");
+    } else if (rest) {
+        muse_avatar_motion_drop_frame();
+    }
+#else
+    (void)rest;
+#endif
+}
+
 static void unload(void)
 {
     muse_apps_lvgl_release(NULL);   /* a load that went no further: its scan */
@@ -878,6 +901,7 @@ static void unload(void)
     s_app.inst = NULL;
     s_app.module = NULL;
     s_app.on_frame = s_app.on_event = s_app.on_stop = NULL;
+    clips_rest(false);
     taskENTER_CRITICAL(&s_mux);
     size_t wamr = s_mem.wamr, fw = s_mem.fw, charged = s_mem.charged;
     s_mem = (typeof(s_mem)){0};
@@ -1368,6 +1392,7 @@ static void run(req_t *r)
     }
     int64_t t1 = esp_timer_get_time();
 
+    clips_rest(true);
     size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     /* The download (or the console's 256 KB upload buffer) is freed once the
      * module is loaded, before the app can grow into its budget. */
@@ -1375,6 +1400,7 @@ static void run(req_t *r)
     size_t budget = budget_now(freed_soon);
     if (budget < BUDGET_MIN_BYTES) {
         free(bytes);
+        clips_rest(false);
         snprintf(err, sizeof(err), "not enough memory: %u KB free, an app needs at least %u KB plus %u KB to spare",
                  (unsigned)((free_psram + freed_soon) / 1024), BUDGET_MIN_BYTES / 1024, RESERVE_BYTES / 1024);
         run_failed(r, covered, "out_of_memory", err);
@@ -1382,6 +1408,7 @@ static void run(req_t *r)
     }
     if (!check_manifest(bytes, len, err, sizeof(err))) {
         free(bytes);
+        clips_rest(false);
         run_failed(r, covered, "refused", err);
         return;
     }

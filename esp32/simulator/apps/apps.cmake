@@ -16,8 +16,9 @@
 # the tests that copy the simulator's sources stay without them.
 FetchContent_Declare(
     wamr
-    GIT_REPOSITORY https://github.com/bytecodealliance/wasm-micro-runtime.git
-    GIT_TAG 25bd7eb63e828e4bd242cc9b38d260b4b31c6605   # components/muse_apps/idf_component.yml's
+    # components/muse_apps/idf_component.yml's commit
+    URL https://github.com/bytecodealliance/wasm-micro-runtime/archive/25bd7eb63e828e4bd242cc9b38d260b4b31c6605.tar.gz
+    URL_HASH SHA256=4ea552d9d979f3c3d5f9e298a1594150820d2b76e8328ad68779578edea7a873
     SOURCE_SUBDIR none
 )
 FetchContent_MakeAvailable(wamr)
@@ -40,27 +41,32 @@ endforeach()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/apps_embedded.S" CONTENT ".data\n${embedded}")
 enable_language(ASM)
 
-target_sources(muse_simulator PRIVATE
-    ${apps_sources}
-    apps/sim_apps.c
-    apps/sim_apps_os.c
-    "${CMAKE_CURRENT_BINARY_DIR}/apps_embedded.S"
-    "${MUSE_COMPONENT_DIR}/muse_app_view.c"
-    "${apps_dir}/../capabilities_registry/capabilities_registry.c"
-)
+target_compile_definitions(muse_simulator PRIVATE CONFIG_MUSE_WASM_APPS=1 CONFIG_MUSE_APP_VIEW=1)
 target_include_directories(muse_simulator BEFORE PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/apps/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/apps"
     "${apps_dir}/include"
-    "${apps_dir}"
     "${apps_dir}/../capabilities_registry/include"
+)
+target_sources(muse_simulator PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/apps_embedded.S" "${MUSE_COMPONENT_DIR}/muse_app_view.c")
+target_include_directories(muse_simulator PRIVATE "${apps_dir}/../muse_restart/include")   # after compat: muse_restart.h is its
+
+# Objects, so that the modules' imports override the weak stubs, as WHOLE_ARCHIVE does in firmware.
+add_library(muse_sim_apps OBJECT
+    ${apps_sources}
+    apps/sim_apps.c
+    apps/sim_apps_os.c
+    "${apps_dir}/../capabilities_registry/capabilities_registry.c"
+)
+target_include_directories(muse_sim_apps PRIVATE
+    $<TARGET_PROPERTY:muse_simulator,INCLUDE_DIRECTORIES>
+    "${apps_dir}"
     "${wamr_SOURCE_DIR}/core/iwasm/include"
 )
-target_include_directories(muse_simulator PRIVATE "${apps_dir}/../muse_restart/include")   # after compat: muse_restart.h is its
-target_compile_definitions(muse_simulator PRIVATE
-    CONFIG_MUSE_WASM_APPS=1 CONFIG_MUSE_APP_VIEW=1
+target_compile_definitions(muse_sim_apps PRIVATE
+    $<TARGET_PROPERTY:muse_simulator,COMPILE_DEFINITIONS>
     CONFIG_HOMEHUB_BLE_NAME_PREFIX="Muse" CONFIG_HOMEHUB_BLE_NAME_SUFFIX="Charm"
     MUSE_APPS_ROOT="apps" MUSE_APPS_FILES_ROOT="files")
-target_link_libraries(muse_simulator PRIVATE muse_wamr)
-set_source_files_properties(${apps_sources} apps/sim_apps.c apps/sim_apps_os.c PROPERTIES
-    COMPILE_OPTIONS "-std=gnu11;-Wno-pedantic;-include;sim_idf.h")
+target_compile_options(muse_sim_apps PRIVATE -std=gnu11 -include sim_idf.h)
+target_link_libraries(muse_sim_apps PRIVATE ${MUSE_SIM_LVGL_TARGET} ${MUSE_SIM_SDL_TARGET})
+target_link_libraries(muse_simulator PRIVATE muse_sim_apps muse_wamr)

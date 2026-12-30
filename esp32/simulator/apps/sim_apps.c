@@ -163,7 +163,7 @@ typedef struct {
     int64_t id;   /* 0: free */
     muse_link_req_cb cb;
     void *ctx;
-    char *head;   /* VERB PATH HEADERS */
+    char *head, *headers;   /* VERB PATH; JSON, which may have spaces: it goes last */
     uint8_t *body;
     size_t len;
 } req_t;
@@ -182,6 +182,7 @@ static req_t *req_find(int64_t id)
 static void req_free(req_t *r)
 {
     free(r->head);
+    free(r->headers);
     free(r->body);
     memset(r, 0, sizeof(*r));
 }
@@ -191,7 +192,7 @@ static void req_go(req_t *r)
     size_t cap = r->len / 3 * 4 + 8, n = 0;
     unsigned char *text = malloc(cap);
     if (text && r->len) mbedtls_base64_encode(text, cap, &n, r->body, r->len);
-    printf("@vm %lld %s %.*s\n", (long long)r->id, r->head, n ? (int)n : 1, n ? (char *)text : "-");
+    printf("@vm %lld %s %.*s %s\n", (long long)r->id, r->head, n ? (int)n : 1, n ? (char *)text : "-", r->headers);
     free(text);
     free(r->body);
     r->body = NULL;
@@ -214,10 +215,13 @@ int64_t muse_link_req_open(const char *verb, const char *path, const char *const
     req_t *r = text ? req_find(0) : NULL;
     int64_t id = 0;
     if (r) {
-        size_t cap = strlen(verb) + strlen(path) + strlen(text) + 3;
+        size_t cap = strlen(verb) + strlen(path) + 2;
         r->head = malloc(cap);
-        if (r->head) {
-            snprintf(r->head, cap, "%s %s %s", verb, path, text);
+        r->headers = strdup(text);
+        if (!r->head || !r->headers) {
+            req_free(r);
+        } else {
+            snprintf(r->head, cap, "%s %s", verb, path);
             r->id = id = ++last;
             r->cb = cb;
             r->ctx = ctx;

@@ -65,7 +65,7 @@ microphone.
 | Click the pink heart there | Looking after it: Feed, Play and Nap, around its three needs |
 | Hold the green Call button | A live call; End call finishes it |
 | Type in the terminal | Sending a message as text |
-| Esc | Quitting |
+| Esc | Quitting, or leaving an app |
 
 Change your character's look in the Muse app and it changes here too, within
 about half a minute. Muse makes the videos of a new look after its picture, so
@@ -83,15 +83,43 @@ makes small copies of the animations and saves them among your own Muse's files
 (two files in `workspace/devices/charm/`, at most 384 KB each). The board fetches them
 from there. They stay in your own Muse's files, and a new look replaces them.
 
-Messages go to your main Muse chat. Muse gets no commands on the Mac: this
-gadget registers only its usage guide, so Muse can't run anything or read files
-here.
+Messages go to your main Muse chat. Muse's commands here only draw in the window:
+cards, and apps if you allow them. It can't run anything else on the Mac or read
+its files.
+
+## Answers you can see
+
+Ask for the weather, a price, your next appointments: Muse puts the answer on the
+screen as a card, above the character, while it says it. In the rain the character
+holds an umbrella. A click puts the card away; else it goes 20 seconds after the
+answer. Muse chooses when a card helps, and just talks when none does.
+
+## Apps your Muse writes
+
+Ask for something to use, such as "make me a tea timer" or "count my glasses of
+water", and Muse can write a small app, build it on its own computer and run it on
+the charm. First turn on **Run apps**: click the top of the screen, drag sideways to
+Settings, then Apps. It is off until you do, and Muse then hears of it by itself.
+
+| Do this | For |
+|---|---|
+| Press Esc, or hold Space for 2 seconds | Leaving an app |
+| Settings > Apps, click one | Opening an app Muse installed |
+| Settings > Apps, long press on one | Removing it |
+
+Apps run in the firmware's own sandbox (WebAssembly, the
+[SDK's apps](../esp32/components/muse_apps/sdk/README.md)): they get the charm's screen,
+touch and sound, your Muse's chat if they ask for it, and none of the Mac's files or
+network. It is the same engine a board runs, so an app made here runs there too, within
+the board's memory. The first app takes Muse a few minutes, as it sets up its compiler.
+With Run apps on, the Mac saves the guide Muse reads for this among your Muse's own
+files (`workspace/gadgets/sdk/MUSE.md`).
 
 The pairing and the token are kept in `~/Library/Application Support/Muse Charm`,
 readable only by you, never in this folder. `mac/run.sh --forget` removes them;
 remove the device in the Muse app too. Your character's last
 picture and videos stay in that folder too, so the charm opens with them even
-while your Muse is asleep; `--forget` deletes them. A log of
+while your Muse is asleep, and so do the apps you kept; `--forget` deletes them. A log of
 the connection's steps, without the token or anything said, is in
 `~/Library/Logs/Muse Charm.log`.
 
@@ -100,7 +128,7 @@ the connection's steps, without the token or anything said, is in
 `charm.py` pairs the Mac with the Muse app the way the
 [Linux client](../linux/README.md) does, over the Mac's own Bluetooth
 (`ble_peripheral.swift`), and drives the simulator's window. The screens are the
-firmware's, in `esp32/components/muse/muse_charm.c` and `muse_home.c`.
+firmware's, in `esp32/components/muse/muse_charm.c`, `muse_home.c` and `muse_card.c`.
 
 ## Limits
 

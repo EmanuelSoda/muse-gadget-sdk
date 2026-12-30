@@ -33,6 +33,7 @@ if(NOT CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     message(FATAL_ERROR "The UI simulator requires GCC or Clang")
 endif()
 
+option(MUSE_SIM_APPS "Run the gadget's WebAssembly apps in the simulator" ON)
 include(FetchContent)
 # DOWNLOAD_EXTRACT_TIMESTAMP needs CMake 3.24+; pass it only there so
 # older CMake still configures and newer CMake stays warning-free.
@@ -795,6 +796,14 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_charm_home.py"
                 "$<TARGET_FILE:muse_simulator>"
     )
+    if(MUSE_SIM_APPS)
+        add_test(
+            NAME muse_simulator_apps
+            COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_apps.py"
+                    "$<TARGET_FILE:muse_simulator>"
+        )
+    endif()
     set(MUSE_SIM_TEST_ENVIRONMENT
         "SDL_VIDEODRIVER=dummy"
         "SDL_AUDIODRIVER=dummy"
@@ -1040,7 +1049,6 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
 
 endif()
 
-option(MUSE_SIM_APPS "Run the gadget's WebAssembly apps in the simulator" ON)
 if(MUSE_SIM_APPS)
     include(apps/apps.cmake)
 endif()

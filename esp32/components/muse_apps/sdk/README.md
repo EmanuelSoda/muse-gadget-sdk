@@ -79,6 +79,7 @@ that the physical gadget lacks a screen or sensors.
 | `examples/timer.c` (8 KB) | A foreground countdown with hour/minute/second wheels and large fixed-width digits. Tap to pause or resume; double-tap to finish. The talk button goes back to the picker (and there resets the wheels), the second button exits, and tapping the finished screen restores the selected duration |
 | `examples/chat.c` (6 KB) | Muse's chat in bubbles in a scrolling column, the reply growing as Muse writes it, and what Muse is doing at the top. The talk button still talks to Muse (with touch or a second button to close it); the second button asks it for a joke |
 | `examples/dashboard.c` (3 KB) | The battery, a motion chart from the accelerometer, a soil probe if there is one, Muse's latest reply, and a count kept between runs |
+| `examples/water.c` (2 KB) | Glasses of water today, in the charm's style (`MUSE.md`, Charm style): a tag, one large number and a glass that fills. A tap drinks one, a long press takes it back, and the count is kept |
 | `examples/canvas_effects.c` | Canvas cards with rounded borders, gradients and shadows, reusing a shared style |
 | `examples/orientation_test.c` | Roll, pitch and yaw from the `orientation` device, the held pose from `accel` events, and the sample rate received |
 | `examples/whoopie.c` (4 KB) | A whoopie cushion: a tap or the talk button squashes it, puffs of air escape and it plays `pfft.raw` from its folder with `snd_play` (`MUSE.md`'s Sound says how to make one) |
@@ -159,6 +160,9 @@ python3 tools/muse/app.py --files                 # the gadget's files and the r
 
 ## Asking Muse for an app
 
+The [charm on a Mac](../../../../mac/README.md) does this first step by itself: with Run apps on, it saves `MUSE.md` among
+your Muse's files, and its guide tells Muse to read it there.
+
 Muse can't read this SDK, so send it `MUSE.md` once: a guide written for
 Muse, with `gadget.h`, `build.py` and `hello.c` inside it. Muse saves them in
 `~/gadget-sdk/` on its VM, installs a compiler there (Zig's clang, from
@@ -170,7 +174,7 @@ through a paired board:
 python3 tools/muse/chat.py "Set up gadget apps from this guide, then build and run hello.c on my gadget." --file components/muse_apps/sdk/MUSE.md
 ```
 
-It's about 92 KB, most of it `gadget.h`; a board takes up to 192 KB in one
+It's about 130 KB, most of it `gadget.h`; a board takes up to 192 KB in one
 message. After that, ask for an app in a sentence, for example:
 
 - "Build a gadget app: a pomodoro timer, 25 minutes of work and 5 of rest,
