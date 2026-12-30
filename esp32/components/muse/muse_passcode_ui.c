@@ -278,10 +278,12 @@ static void paint(void)
     int ring_w = (int)lround(0.035 * s_g.pitch);
     ring_w = ring_w < 2 ? 2 : ring_w;
     int under = s_st.down ? s_st.under : -1;
+    /* The other homes' accent is a dark violet on a light ground: too dark for the digit on it. */
+    uint32_t pressed = muse_theme_background() && !muse_charm_on() ? COLOR_FOCUS : COLOR_ACCENT;
     for (int k = 0; k < 10; k++) {
         bool on = k == under || (k == s_linger && since(s_t_linger) < T_LINGER_MS);
         bool entered = s_st.down && (s_st.stroke_keys & (1u << k));
-        muse_theme_set_style_bg_color(s_keys[k], lv_color_hex(on ? COLOR_ACCENT : entered ? COLOR_FOCUS : COLOR_CARD), 0);
+        muse_theme_set_style_bg_color(s_keys[k], lv_color_hex(on ? pressed : entered ? COLOR_FOCUS : COLOR_CARD), 0);
         lv_obj_set_style_border_width(s_keys[k], !on && entered ? ring_w : 0, 0);
         muse_theme_set_style_text_color(s_key_lbl[k], lv_color_hex(on ? COLOR_KEY_TEXT_ON : COLOR_TEXT), 0);
     }

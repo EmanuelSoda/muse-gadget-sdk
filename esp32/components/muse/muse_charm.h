@@ -135,7 +135,7 @@ void muse_charm_place(uint16_t *src, uint8_t *mask, uint16_t *dst, int w, int h)
  * character's own is lighter than CHARM_EMPTY. */
 #define CHARM_EMPTY(v) (((v) & 0xf79eu) == 0)   /* of RGB565; a video's black isn't quite */
 uint32_t muse_charm_shade(uint32_t color);      /* a shape's, drawn without styles */
-void muse_charm_theme_changed(void);            /* LVGL's task, after the theme's tick */
+void muse_charm_theme_changed(const uint16_t *rest);   /* LVGL's task, after the theme's tick; the still picture or NULL */
 /* Automatic: light by day. Every frame. */
 void muse_charm_daylight(void);
 
@@ -264,7 +264,7 @@ typedef enum { CHARM_AT_REST, CHARM_AT_TALK, CHARM_AT_CONTROLS, CHARM_AT_REPLY, 
 typedef enum { CHARM_CALM, CHARM_DIZZY, CHARM_NAPPING } charm_react_t;
 static inline charm_react_t muse_charm_reacting(uint32_t *ms) { (void)ms; return CHARM_CALM; }
 static inline int muse_charm_sway(void) { return 0; }
-static inline void muse_charm_theme_changed(void) { }
+static inline void muse_charm_theme_changed(const uint16_t *rest) { (void)rest; }
 static inline void muse_charm_daylight(void) { }
 static inline void muse_charm_rims_reset(void) { }
 static inline void muse_charm_play_build(lv_obj_t *h, int t, int s, int c) { (void)h; (void)t; (void)s; (void)c; }

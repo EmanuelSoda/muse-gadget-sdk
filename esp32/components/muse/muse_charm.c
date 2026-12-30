@@ -605,7 +605,7 @@ bool muse_charm_listening(void)
 #define CUT_NEAR   20   /* off the background by up to this (of 255 a channel, summed / 3) is background */
 #define SIDE_STEP  7    /* a soft gradient's most change from one row to the next: an RGB565 step in every channel */
 #define SCALE_MAX  1.25f
-#define INK_565    0x18e3   /* the character's own black: not the ground's */
+#define INK_565    0x1082   /* the character's own black: the darkest that CHARM_EMPTY doesn't take for the ground */
 
 static inline void rgb(uint16_t v, int *r, int *g, int *b)
 {
@@ -863,9 +863,17 @@ void muse_charm_accent_set(uint32_t rgb)
 
 uint32_t muse_charm_accent(void) { return s_accent; }
 
+static struct {
+    uint16_t *px;
+    const uint16_t *of;
+    uint32_t rev;
+    int w, h;
+} s_inked;
+
 void muse_charm_clip_set(charm_clip_kind_t kind, const charm_clip_t *clip)
 {
     s_clips[kind] = clip ? *clip : (charm_clip_t){ 0 };
+    s_inked.of = NULL;   /* another file can be at the same address */
     if (s_clip == kind) {
         s_clip = CHARM_CLIPS;
     }
@@ -910,6 +918,56 @@ static inline uint16_t pack(uint32_t v) { return (uint16_t)(v | v >> 16); }
 static inline uint32_t on_ground(uint16_t v, uint32_t ground)
 {
     return ground && CHARM_EMPTY(v) ? ground : spread(v);
+}
+
+/* On paper, an animation's picture with only the black around the character left empty: its eyes and outlines are as black,
+ * and would show the paper. Sweeps as spread_from_edge's, in a copy kept until the picture changes. */
+static const uint16_t *inked(const uint16_t *src, int w, int h, uint32_t rev)
+{
+    if (!s_ground) {
+        heap_caps_free(s_inked.px);
+        s_inked.px = NULL;
+        return src;
+    }
+    if (s_inked.px && s_inked.of == src && s_inked.rev == rev && s_inked.w == w && s_inked.h == h) return s_inked.px;
+    if (!s_inked.px || s_inked.w * s_inked.h != w * h) {
+        heap_caps_free(s_inked.px);
+        s_inked.px = heap_caps_malloc((size_t)w * h * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+        if (!s_inked.px) return src;   /* its eyes are paper, for now */
+    }
+    uint16_t *m = s_inked.px;
+    for (int i = 0; i < w * h; i++) m[i] = CHARM_EMPTY(src[i]) ? INK_565 : src[i];
+    bool changed = true;
+    for (int pass = 0; pass < 4 && changed; pass++) {
+        changed = false;
+        for (int n = 0; n < h; n++) {   /* down, then up; each row both ways. Not in from the bottom: it runs off it */
+            int y = pass & 1 ? h - 1 - n : n;
+            uint16_t *row = m + y * w;
+            const uint16_t *next = pass & 1 ? (n ? row + w : NULL) : (n ? row - w : NULL);
+            bool open = true;   /* the side */
+            for (int x = 0; x < w; x++) {
+                if (row[x] == INK_565 && (open || (next ? !next[x] : !y))) {
+                    row[x] = 0;
+                    changed = true;
+                }
+                open = !row[x];
+            }
+            open = true;
+            for (int x = w - 1; x >= 0; x--) {
+                if (row[x] == INK_565 && open) {
+                    row[x] = 0;
+                    changed = true;
+                }
+                open = !row[x];
+            }
+        }
+        if (!pass) changed = true;   /* up once at least */
+    }
+    s_inked.of = src;
+    s_inked.rev = rev;
+    s_inked.w = w;
+    s_inked.h = h;
+    return m;
 }
 
 #define PAGE_ROOM 215   /* what shows of it under a reply */
@@ -1258,6 +1316,10 @@ void muse_charm_live_tick(lv_obj_t *img, const uint16_t *rest, muse_mode_t mode,
         return;
     }
     s_live_key = key;
+    if (frame) {
+        frame = s_stream.px ? inked(frame, s_stream.w, s_stream.h, s_stream.rev)
+                            : inked(frame, s_clips[s_clip].w, s_clips[s_clip].h, 0);
+    }
     lv_area_t c, box = s_stream.px && frame ? pose(frame, s_stream.w, s_stream.h, s_zoom * CHARM_CLIP_PX / s_stream.w, s_aside, s_lean,
                                           1 + s_tall, fade)
                        : frame ? pose(frame, s_clips[s_clip].w, s_clips[s_clip].h, s_zoom, s_aside, s_lean, 1 + s_tall, fade)
@@ -1406,24 +1468,33 @@ void muse_charm_pick_set(lv_obj_t *pick, bool picked, int cx, int cy)
 
 /* ---- the light look ------------------------------------------------------ */
 
-void muse_charm_theme_changed(void)
+void muse_charm_theme_changed(const uint16_t *rest)
 {
     uint16_t ground = ground_now();
     if (s_live && ground != s_ground) {
-        /* The tick draws the character again; here what it doesn't reach, the panel's corners. */
-        for (int i = 0; i < PANEL * PANEL; i++) s_live[i] = ground;
-        s_drawn = (lv_area_t){ 0, 0, PANEL - 1, PANEL - 1 };
+        s_ground = ground;
+        /* The tick draws it as it stands; this is for the panel's corners, and for sliding home before a tick. */
+        if (rest) {
+            muse_charm_live(rest);
+        } else {
+            for (int i = 0; i < PANEL * PANEL; i++) s_live[i] = ground;
+            s_drawn = (lv_area_t){ 0, 0, PANEL - 1, PANEL - 1 };
+            s_live_key = -1;
+        }
         s_fading = false;
-        s_live_key = -1;
         s_live_at -= LIVE_MS;
     }
     s_ground = ground;
-    if (s_thumb && ground != s_thumb_ground) {   /* the picture it was made from may be gone */
-        for (int i = 0; i < THUMB * THUMB; i++) {
-            if (s_thumb[i] == s_thumb_ground) s_thumb[i] = ground;
+    if (s_thumb && ground != s_thumb_ground) {
+        if (rest && s_thumb_ok) {
+            muse_charm_thumb_set(rest);
+        } else {
+            for (int i = 0; i < THUMB * THUMB; i++) {
+                if (s_thumb[i] == s_thumb_ground) s_thumb[i] = ground;
+            }
+            s_thumb_ground = ground;
+            lv_image_cache_drop(&s_thumb_dsc);
         }
-        s_thumb_ground = ground;
-        lv_image_cache_drop(&s_thumb_dsc);
     }
     if (s_turn) {
         s_mode = MUSE_MODE_IDLE;   /* the next tick colors the layer again */

@@ -51,3 +51,7 @@ CONFIG_MUSE_SCREEN_ROTATION=y
 
 # Wi-Fi set up from a phone, with no app or cable (docs/wifi-portal.md).
 CONFIG_MUSE_WIFI_PORTAL=y
+
+# 5 MB app slots: with apps (MUSE_APPS=1) the image is 4 MB.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_charm.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions_charm.csv"

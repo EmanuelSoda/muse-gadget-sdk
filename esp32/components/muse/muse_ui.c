@@ -5348,7 +5348,7 @@ static void frame_tick_body(void)
     muse_pixel_avatar_poll(); /* bounded retry; independent of cloud success */
 #endif
 #if CONFIG_MUSE_AVATAR_SYNC && CONFIG_MUSE_UI_THEME
-    muse_avatar_theme_tick();
+    if (!muse_charm_on()) muse_avatar_theme_tick();   /* the charm's Automatic is the day (muse_charm_daylight) */
 #endif
 #if CONFIG_MUSE_UI_THEME
     if (muse_charm_on()) muse_charm_daylight();
@@ -5356,7 +5356,7 @@ static void frame_tick_body(void)
         muse_pixel_set_background(muse_theme_background());
         s_cells_valid = false;
         if (s_canvas) lv_obj_invalidate(s_canvas);
-        if (muse_charm_on()) muse_charm_theme_changed();
+        if (muse_charm_on()) muse_charm_theme_changed(s_face_bg_buf);
     }
 #endif
     run_posted();   /* a bench press that reads LVGL's objects (muse_ui_run_in_lvgl) */
@@ -5714,11 +5714,14 @@ static void orient_speaker(void)
  * on the frame on the panel; a turn would move every control under a finger already on its way. */
 static bool orient_held(void)
 {
-    bool held = s_dark || muse_state_asleep() || s_answer >= 0 || muse_voice_in_call() ||
+    bool held = s_dark || muse_state_asleep() || muse_options_ui_open() || s_answer >= 0 || muse_voice_in_call() ||
                 muse_state_mode(NULL) != MUSE_MODE_IDLE ||
                 (s_indev && lv_indev_get_state(s_indev) == LV_INDEV_STATE_PRESSED) || s_volume_swiping ||
                 s_touch_talk_down || muse_link_state() == MUSE_LINK_CONFIRM ||
                 (s_pair && !lv_obj_has_flag(s_pair, LV_OBJ_FLAG_HIDDEN)) || muse_passcode_ui_covering();
+#if CONFIG_MUSE_APP_VIEW
+    held = held || muse_app_view_is_open();
+#endif
 #if CONFIG_MUSE_GADGET_BLE_AUDIO
     held = held || muse_local_press_prompting();   /* an update asks: its card comes next */
 #endif

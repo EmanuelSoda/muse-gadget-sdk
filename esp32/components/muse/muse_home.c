@@ -742,7 +742,7 @@ static void show_speaker(void)
                            !on ? CHARM_RED : muse_board->rim_talk_blue ? CHARM_YELLOW : CHARM_BLUE);
         return;
     }
-    muse_theme_set_style_bg_color(s_spk, lv_color_hex(on ? COLOR_SPEAKER : COLOR_MUTED), 0);
+    lv_obj_set_style_bg_color(s_spk, lv_color_hex(on ? COLOR_SPEAKER : COLOR_MUTED), 0);
     muse_icon_set(s_spk_icon, on ? MUSE_ICON_VOLUME_UP : MUSE_ICON_VOLUME_OFF,
                   muse_icon_button_glyph(s_g.button_d), 0xffffff);
 }
@@ -928,7 +928,7 @@ static void show_call(void)
     }
     /* In a call it's End call: the red disc with call_end. */
     uint32_t bg = !ready ? COLOR_CALL_OFF : muse_call_active() ? 0xe0393b : pressed ? COLOR_CALL_PRESSED : COLOR_CALL;
-    muse_theme_set_style_bg_color(s_call, lv_color_hex(bg), 0);
+    lv_obj_set_style_bg_color(s_call, lv_color_hex(bg), 0);
     muse_icon_set(s_call_icon, muse_call_active() ? MUSE_ICON_CALL_END : MUSE_ICON_CALL,
                   muse_icon_button_glyph(s_g.button_d), ready ? 0xffffff : COLOR_CALL_OFF_ICON);
 }
@@ -1018,7 +1018,7 @@ static lv_obj_t *button_disc(lv_obj_t *p, int x, int y, int d, uint32_t color)
     lv_obj_set_size(b, d, d);
     lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    muse_theme_set_style_bg_color(b, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(color), 0);
     lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(b, 8);

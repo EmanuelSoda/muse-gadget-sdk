@@ -154,6 +154,14 @@ def main():
             near(render(folder, light + "advance=300\n" + turned, "w175")((60, 400)), (0, 0, 0), "black again")
         near(render(folder, face + "look=auto\nclock=10:24\nface=idle\nadvance=11000\n", "w175")((60, 400)), paper,
              "light by day")
+        # An animation's black: paper around the character, still black in its eyes.
+        eyes = folder / "eyes.rgb565"
+        eyes.write_bytes(b"".join(b"\x00\x00" if y < 20 or not 20 <= x < 80 or 50 <= y < 70 and 40 <= x < 60 else b"\x00\xf8"
+                                  for y in range(100) for x in range(100)))
+        at = render(folder, light + f"clip.idle=100 100 1 1000 {eyes}\nadvance=900\n", "w175")
+        near(at((233, 440)), (255, 0, 0), "the animated character")
+        near(at((233, 460)), (0x10, 0x10, 0x10), "its eye")
+        near(at((290, 450)), paper, "paper around the animated character")
         near(render(folder, light + "page=settings\nadvance=900\n", "w175")((233, 90)), WHITE, "a row on paper")
         # Turned: the picture stays upright, and Talk goes where its key is now.
         for tilt, talk, other in ((1, (381, 381), (50, 155)), (2, (85, 381), (416, 155)), (3, (50, 155), (416, 155))):

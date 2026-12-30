@@ -64,6 +64,7 @@ uint32_t muse_theme_map(const muse_theme_palette_t *p,uint32_t legacy,bool foreg
         {0x80bfff,0x165b9c,false},{0x64d4ff,0x006d8d,false},
         {0xffd060,0x855400,false},{0x8b7845,0x73602c,false},
         {0xb9bac6,0x5f5868,false},{0x1f1f25,0xffffff,true},   /* the charm home's */
+        {0xc8c8c8,0x5f5868,false},   /* the home's battery */
         {0x3a3a42,0xddd2c0,true},{0x5c5c68,0xb5a994,true},{0x26262e,0xffffff,true},
     };
     /* The charm home's (muse_charm.h): its fills are the same on paper, where dark signs read on them. */

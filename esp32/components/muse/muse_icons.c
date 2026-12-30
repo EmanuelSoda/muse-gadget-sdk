@@ -15,6 +15,7 @@
  */
 
 #include "muse_icons.h"
+#include "muse_charm.h"
 #include "muse_theme_lvgl.h"
 
 #include <stddef.h>
@@ -130,7 +131,9 @@ void muse_icon_set(lv_obj_t *img, muse_icon_t icon, int px, uint32_t color)
     if (d && lv_image_get_src(img) != d) {
         lv_image_set_src(img, d);
     }
-    muse_theme_set_style_image_recolor(img, lv_color_hex(color), 0);
+    /* The charm's discs are as bright on paper, so their signs are dark; the other homes' stay dark under white ones. */
+    if (muse_charm_on()) muse_theme_set_style_image_recolor(img, lv_color_hex(color), 0);
+    else lv_obj_set_style_image_recolor(img, lv_color_hex(color), 0);
     lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
 }
 

@@ -20,6 +20,9 @@ MUSE_CHARM=1 tools/muse/board.sh build s3-gadget
 MUSE_CHARM=1 tools/muse/board.sh flash s3-gadget
 ```
 
+The charm has its own partition table (`partitions_charm.csv`, 5 MB for the firmware). On a board that ran another
+Muse image, apps and files kept on it are lost: Muse sends them again.
+
 Pair it in the Muse app as any gadget. Your character's picture comes by itself a little after the first connection.
 
 ### Its animations
@@ -80,7 +83,7 @@ that Muse writes, build with them:
 MUSE_APPS=1 MUSE_CHARM=1 tools/muse/board.sh build s3-gadget
 ```
 
-then turn on Run apps in Settings. The image leaves 124 KB of its 4 MB slot. An app gets up to 2 MB of PSRAM, beyond 1 MB
+then turn on Run apps in Settings. The image takes 4 MB of its 5 MB slot. An app gets up to 2 MB of PSRAM, beyond 1 MB
 kept for the rest. The character's animations need 1.4 MB, so they stop while an app is open and come back after it.
 Muse reads how to make apps from a guide that the [Mac's charm](../../mac/README.md) saves among its files; without it,
 send Muse `components/muse_apps/sdk/MUSE.md`.

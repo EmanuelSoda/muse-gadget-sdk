@@ -123,6 +123,16 @@ class WasmAppsTest(unittest.TestCase):
         offsets = [int(r[3], 16) for r in rows]
         self.assertEqual(offsets, sorted(offsets))
         self.assertEqual(int(rows[-1][3], 16) + int(rows[-1][4], 16), 16 * 1024 * 1024)
+
+    def test_the_charms_table_has_no_gap_and_no_overlap(self):
+        rows = [[c.strip() for c in line.split(",")] for line in read("partitions_charm.csv").splitlines()
+                if line.strip() and not line.startswith("#")]
+        sizes = [int(r[4][:-1]) << 20 if r[4].endswith("M") else int(r[4], 16) for r in rows]
+        for row, size, after in zip(rows, sizes, rows[1:]):
+            gap = int(after[3], 16) - int(row[3], 16) - size
+            self.assertTrue(0 <= gap < 0x10000, f"{row[0]} to {after[0]}: {gap:#x}")
+        self.assertEqual(int(rows[-1][3], 16) + sizes[-1], 16 * 1024 * 1024)
+        self.assertEqual([r[4] for r in rows if r[1] == "app"], ["5M", "5M"])
         # An install still downloading doesn't land after an unpair (test_owner_data: every unpair asks the store).
         store = read("components/muse_apps/muse_apps_store.c")
         install = function(store, "static void install(")

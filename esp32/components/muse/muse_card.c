@@ -236,6 +236,7 @@ static lv_area_t s_big;        /* the large picture's square, from the root's co
 static int s_rows_y;
 static bool s_large;           /* the card leaves the character its usual room under words */
 static uint32_t s_anim_at, s_anim;
+static uint32_t s_pill_on;     /* the ground the pill was colored for */
 
 /* What is drawn for a color: the light look's paper would swallow the pale ones. */
 static uint32_t drawn(uint32_t color)
@@ -517,11 +518,20 @@ static int set_text(int y, int w, int h)
     return tall;
 }
 
-static void lay_out(void)
+/* As local styles: Muse gives any color, and the theme keeps an entry for each it has styled. */
+static void color_pill(void)
 {
     lv_color_t color = lv_color_hex(card_color());
-    muse_theme_set_style_bg_color(s_pill, lv_color_mix(color, lv_color_black(), 80), 0);
-    muse_theme_set_style_text_color(s_pill_lbl, lv_color_mix(color, lv_color_white(), 215), 0);
+    uint32_t fill = lv_color_to_u32(lv_color_mix(color, lv_color_black(), 80)) & 0xffffff;
+    uint32_t text = lv_color_to_u32(lv_color_mix(color, lv_color_white(), 215)) & 0xffffff;
+    lv_obj_set_style_bg_color(s_pill, lv_color_hex(muse_theme_color(fill, false)), 0);
+    lv_obj_set_style_text_color(s_pill_lbl, lv_color_hex(muse_theme_color(text, true)), 0);
+    s_pill_on = muse_theme_background();
+}
+
+static void lay_out(void)
+{
+    color_pill();
     lv_label_set_text(s_pill_lbl, s_card.tag);
     lv_obj_set_flag(s_pill, LV_OBJ_FLAG_HIDDEN, !s_card.tag[0]);
     /* How far down there is room: to the umbrella, or to the character's head. */
@@ -617,6 +627,7 @@ void muse_card_tick(muse_mode_t mode, bool free)
         lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     }
     if (!s_up) return;
+    if (s_pill_on != muse_theme_background()) color_pill();
     if (mode == MUSE_MODE_THINKING || mode == MUSE_MODE_SPEAKING) {
         s_quiet_at = now;
     } else if (now - s_quiet_at >= (uint32_t)s_card.seconds * 1000) {
