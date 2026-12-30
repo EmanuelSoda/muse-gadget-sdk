@@ -26,13 +26,18 @@ answers aloud. It runs in a window on your Mac.
 > [!IMPORTANT]
 > **You get your own Muse.** The charm signs in to your Muse account and
 > downloads your character, with its picture and animations, from there. Change
-> its look in the Muse app and the charm changes too. The purple owl in these
-> pictures is only a stand-in: no one's character, account or key is in this
-> repository.
+> its look in the Muse app and the charm changes too. These pictures, and the
+> demo, show Meta's default Muse character instead: no one's own character,
+> account or key is in this repository.
 
 <p align="center">
   <img src=".github/images/charm/screens.png" width="900" alt="Five screens: home, after a tap, listening, answering, in a call">
 </p>
+
+<p align="center"><sub>
+  The character in these pictures is Jollybot, the SDK's default Muse avatar. Copyright (c) Meta Platforms, Inc. and
+  affiliates; <a href="esp32/avatar">it</a> isn't covered by this repository's Apache License.
+</sub></p>
 
 **[Set it up on your Mac](mac/README.md)**, or try it without an account:
 
