@@ -45,4 +45,8 @@ bool muse_avatar_motion_install_begin(size_t size);
 bool muse_avatar_motion_install_chunk(size_t offset,const uint8_t *data,size_t size);
 bool muse_avatar_motion_install_commit(void);
 void muse_avatar_motion_install_abort(void);
+/* The installed pack's header (MUSE_AVATAR_PACK_HEADER bytes), read from flash; false: none for this owner. */
+bool muse_avatar_motion_installed(uint8_t *header);
+/* An install is under way (muse_avatar_motion_install_begin): another would take its place. */
+bool muse_avatar_motion_installing(void);
 void muse_avatar_motion_clear(void);
