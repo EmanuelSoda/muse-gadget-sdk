@@ -33,9 +33,11 @@ import contextlib
 import email.utils
 import getpass
 import io
+import json
 import logging
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -390,6 +392,52 @@ def write_face(picture: bytes, path: Path) -> None:
     face.save(path, format="PPM")
 
 
+class Kept:
+    """The last look as it came, on this Mac only: the window opens with it while the Muse is asleep or away."""
+
+    def __init__(self) -> None:
+        self.folder = config.state_dir() / "look"
+        self.clips = {}   # name -> [ETag, crop]
+        self.about = {}
+
+    def read(self) -> dict:
+        try:
+            self.about = json.loads((self.folder / "look.json").read_text())
+            self.clips = self.about["clips"]
+            return self.about
+        except (OSError, ValueError, KeyError, TypeError):
+            self.about, self.clips = {}, {}
+            return {}
+
+    def _file(self, name: str, data: bytes) -> None:
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        part = self.folder / f"{name}.part"
+        part.write_bytes(data)
+        part.replace(self.folder / name)
+
+    def _about(self) -> None:
+        self._file("look.json", json.dumps({**self.about, "clips": self.clips}).encode())
+
+    def picture(self, data: bytes, etag: str, modified: float | None, color: str | None) -> None:
+        self.forget()   # the last look's videos too
+        self._file("picture", data)
+        self.about, self.clips = {"etag": etag, "modified": modified, "accent": color}, {}
+        self._about()
+
+    def clip(self, name: str, data: bytes, etag: str | None, crop: str) -> None:
+        self._file(f"{name}.mp4", data)
+        self.clips[name] = [etag, crop]
+        self._about()
+
+    def drop(self, name: str) -> None:
+        if self.clips.pop(name, None):
+            (self.folder / f"{name}.mp4").unlink(missing_ok=True)
+            self._about()
+
+    def forget(self) -> None:
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
 # ---- the reply ---------------------------------------------------------------
 
 
@@ -435,6 +483,7 @@ class Charm(Service):
     _board_late = 0.0
     _board_seen = _board_done = None   # the animations last seen, and last saved, for a board
     _board_next = 0.0
+    _kept = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -477,6 +526,32 @@ class Charm(Service):
                     log.info("board animations: %s: %s", type(exc).__name__, exc)
             await asyncio.sleep(LOOK_S)
 
+    async def restore(self) -> bool:
+        """Shows the last look again, before the Muse answers. False: none is kept."""
+        self._kept = Kept()
+        about = self._kept.read()
+        try:
+            face = self.window.folder / "muse.ppm"
+            picture = (self._kept.folder / "picture").read_bytes()
+            await asyncio.to_thread(write_face, picture, face)
+            self._look, self._look_at, color = about["etag"], about["modified"], about["accent"]
+        except (OSError, ValueError, KeyError):
+            return False
+        self._key = board_clips.picture_key(picture)
+        if color:
+            self._accent = color
+            self.window.set(accent=color)
+        self.window.set(avatar_face=face)
+        return True
+
+    async def restore_clips(self) -> None:
+        async def one(name, etag, crop) -> None:
+            try:
+                await self._play(name, (self._kept.folder / f"{name}.mp4").read_bytes(), etag, crop)
+            except Exception as exc:  # noqa: BLE001 - asked for again once the Muse answers
+                log.info("character: kept %s: %s", name, type(exc).__name__)
+        await asyncio.gather(*(one(name, *kept) for name, kept in self._kept.clips.items()))
+
     async def _character(self, session) -> None:
         """Shows the account's character as it is now. Muse has no notice for a change, and its files keep their
         addresses, so each is asked for by its ETag: an unchanged one costs a few bytes."""
@@ -504,6 +579,8 @@ class Charm(Service):
                   "Your Muse's own picture is the character now.", flush=True)
             log.info("character: a new picture")
             self._look, self._look_at = look.etag or "", look.modified
+            if self._kept:
+                self._keep(self._kept.picture, picture.data, self._look, self._look_at, self._accent)
             self._past = {name: etag for name, (etag, _) in self._shown.items()}
             self._past_until = time.monotonic() + LOOK_LATE_S
             for name in list(self._shown):   # the last look's
@@ -527,16 +604,29 @@ class Charm(Service):
         video = await self._file(session, url, have, newer_than=self._look_at)
         if not video:
             return
+        await self._play(name, video.data, video.etag, crop)
+        if self._kept:
+            self._keep(self._kept.clip, name, video.data, video.etag, crop)
+        log.info("character: a new animation, %s", name)
+
+    @staticmethod
+    def _keep(write, *what) -> None:
+        try:
+            write(*what)
+        except OSError as exc:   # a full disk: it is only asked for again next time
+            log.info("character: not kept: %s", type(exc).__name__)
+
+    async def _play(self, name: str, video: bytes, etag: str | None, crop: str) -> None:
+        shown = self._shown.get(name)
         self._clips += 1   # a new file each time: the window still plays the last one
         raw = self.window.folder / f"{name}{self._clips}.rgb565"
-        count = await asyncio.to_thread(write_clip, video.data, crop, raw)
+        count = await asyncio.to_thread(write_clip, video, crop, raw)
         self.window.set(**{f"clip.{name}": f"{CLIP_PX} {CLIP_PX} {count} {round(1000 / CLIP_FPS)} {raw}"})
         if shown:
             shown[1].unlink(missing_ok=True)
-        self._shown[name] = video.etag, raw
+        self._shown[name] = etag, raw
         if name in board_clips.KINDS:
-            self._videos[name] = video.data
-        log.info("character: a new animation, %s", name)
+            self._videos[name] = video
 
     async def _for_boards(self, session) -> None:
         """Saves the animations for a charm on a real board, once the same ones were there at two looks and none is
@@ -564,6 +654,8 @@ class Charm(Service):
         self._videos.pop(name, None)
         self.window.set(**{f"clip.{name}": "none"})
         self._shown.pop(name)[1].unlink(missing_ok=True)
+        if self._kept:
+            self._keep(self._kept.drop, name)
 
     async def _file(self, session, path: str, etag: str | None = None, body: bool = True,
                     newer_than: float | None = None) -> File | None:
@@ -806,9 +898,11 @@ async def run_charm(window: Window, face: Path | None) -> None:
     await window.open()
     window.set(date=time.strftime("%Y-%m-%d"), clock=time.strftime("%H:%M"), battery=100, usb=False, wifi="connected", ble="connected",
                paired=True, link="connecting")
-    if face:
-        window.set(avatar_face=face)
+    if await charm.restore() or face:
+        if charm._look is None:
+            window.set(avatar_face=face)
         window.set(**{"avatar_face.pick": "avatar"})
+    await charm.restore_clips()
     loop = asyncio.get_running_loop()
 
     def typed() -> None:
@@ -869,6 +963,7 @@ def main() -> int:
     logging.getLogger().addHandler(steps)
     if args.forget:
         config.forget_owner()
+        Kept().forget()
         (config.state_dir() / config.SDK_TOKEN_FILE).unlink(missing_ok=True)
         print("Forgotten on this Mac. Remove the device in the Muse app too (Settings > Devices).")
         return 0
