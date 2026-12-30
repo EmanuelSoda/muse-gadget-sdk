@@ -96,6 +96,11 @@ __attribute__((unused)) static bool call_on_at(int64_t at_us)
     if (age_ms > 3600000) age_ms = 3600000;
     return muse_call_active() || muse_call_ended_within(3000 + (int)age_ms);
 }
+/* The same, for the call that has ended since. */
+__attribute__((unused)) static bool call_over_at(int64_t at_us)
+{
+    return !muse_call_active() && call_on_at(at_us);
+}
 #else
 __attribute__((unused)) static bool call_pending(void)
 {
@@ -106,6 +111,11 @@ __attribute__((unused)) static bool call_on(void)
     return false;
 }
 __attribute__((unused)) static bool call_on_at(int64_t at_us)
+{
+    (void)at_us;
+    return false;
+}
+__attribute__((unused)) static bool call_over_at(int64_t at_us)
 {
     (void)at_us;
     return false;
@@ -3796,7 +3806,7 @@ static void voice_task(void *arg)
                 } else {
                     if (wake_call_off(&ev)) ESP_LOGI(TAG, "a call the wake word asked for: dropped (listening turned off)");
                     /* A phone's call just ended. */
-                    bool soon = ev.epoch == muse_input_call_epoch() && !muse_call_active() && call_on_at(ev.at_us);
+                    bool soon = ev.epoch == muse_input_call_epoch() && call_over_at(ev.at_us);
                     const char *why = soon ? "Try again in a moment" : "";
                     if (s_call_wifi_asked) {
                         /* dropped while it waited (locked, a phone's call, a stale epoch, a wake's listening turned

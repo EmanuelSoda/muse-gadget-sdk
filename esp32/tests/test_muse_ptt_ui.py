@@ -503,7 +503,8 @@ class StopWatchPTT(unittest.TestCase):
                  'static void call_store_unproven(bool unproven)',
                  'const char *muse_call_phase_name(muse_call_phase_t phase)',
                  'static void set_phase(muse_call_phase_t phase)', 'bool muse_call_unproven(void)',
-                 'bool muse_call_owner_active(void)', 'static void client_state(uint8_t state, bool unproven)')
+                 'bool muse_call_owner_active(void)', 'static bool busy(void)',
+                 'static void client_state(uint8_t state, bool unproven)')
         harness = r"""
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -547,6 +548,7 @@ static void mg_ble_live_call(bool on) { (void)on; }
 static int mg_ble_live_call_failure_reason(void) { return 0; }
 static void held_teardown(void) {}
 static bool ui_stream_on(void) { return false; }
+static bool muse_voice_in_call(void) { return false; }
 static void finish(const char *banner, int ms, const char *why) { (void)banner; (void)ms; (void)why; }
 static void client_state(uint8_t state, bool unproven);
 """ + ''.join(function(h) for h in heads) + r"""
