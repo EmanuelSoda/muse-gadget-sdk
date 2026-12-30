@@ -28,6 +28,7 @@
 
 #include "muse_care.h"
 #include "muse_settings.h"
+#include "muse_type.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -49,6 +50,7 @@
 #define COOKIE      0xd9a066
 #define COOKIE_CHIP 0x5b3a1e
 #define BUBBLE      0x26262e
+#define HINT_MS     3500
 #define NIGHT_OPA   135     /* the light, out for a nap */
 
 static const struct { charm_sign_t sign; uint32_t color; } NEEDS[MUSE_CARE_NEEDS] = {
@@ -64,6 +66,9 @@ static int s_feed_deg;
 static atomic_bool s_shake;
 static int s_pokes;
 static uint32_t s_poke_at;
+static lv_obj_t *s_hint;   /* where the controls are, until they were found once */
+static uint32_t s_hint_at;
+static bool s_found;
 static bool s_cheer;   /* once the reaction going now is over */
 
 /* What is drawn around the character now. */
@@ -102,7 +107,7 @@ bool muse_charm_care_set(const char *line)
 
 bool muse_charm_care_on(void) { return s_open; }
 lv_obj_t *muse_charm_care_button(void) { return s_button; }
-const char *muse_charm_care_mood(void) { return muse_care_mood(&s_care); }
+const char *muse_charm_care_mood(void) { return s_care.known ? muse_care_mood(&s_care) : "Feed, play or nap"; }
 void muse_charm_shaken(void) { atomic_store(&s_shake, true); }
 
 /* ---- drawing ------------------------------------------------------------- */
@@ -342,6 +347,12 @@ void muse_charm_play_build(lv_obj_t *home, int talk_deg, int speaker_deg, int ca
     lv_obj_remove_flag(s_layer, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_move_to_index(s_layer, 0);   /* under the words and the controls: they stay lit for a nap */
     lv_obj_add_event_cb(s_layer, on_draw, LV_EVENT_DRAW_MAIN, NULL);
+    s_hint = lv_label_create(home);
+    lv_label_set_text(s_hint, "Tap here for more");
+    lv_obj_set_style_text_font(s_hint, muse_type(PANEL)->conn, 0);
+    lv_obj_set_style_text_color(s_hint, lv_color_hex(CHARM_DIM), 0);
+    lv_obj_align(s_hint, LV_ALIGN_TOP_MID, 0, 46);
+    lv_obj_add_flag(s_hint, LV_OBJ_FLAG_HIDDEN);
     /* Across from Call; and on its page a control in each one's place. */
     int care = ((180 - call_deg) % 360 + 360) % 360;
     s_feed_deg = cosf(talk_deg * (float)M_PI / 180) < 0 ? talk_deg : speaker_deg;   /* Feed at the left either way */
@@ -369,6 +380,7 @@ bool muse_charm_play_tap(int x, int y)
         return true;
     }
     if (!muse_charm_at(x, y)) {
+        s_found = s_found || !s_open;
         return s_open;   /* the care page has its own way out */
     }
     if (s_care.napping) {
@@ -386,6 +398,7 @@ bool muse_charm_play_tap(int x, int y)
     int hx, hy;
     float size;
     muse_charm_head(&hx, &hy, &size);
+    if (!s_open) s_hint_at = now | 1;
     int toward = x < hx - 25 ? -1 : x > hx + 25 ? 1 : 0;
     if (s_pokes >= POKES) {
         s_pokes = 0;
@@ -455,6 +468,7 @@ void muse_charm_play_tick(bool free, bool controls_up)
         react = CHARM_CALM;
     }
     for (int i = 0; i < 4; i++) show(s_rim[i], s_open);
+    show(s_hint, free && !s_open && !controls_up && !s_found && s_hint_at && now - s_hint_at < HINT_MS);
     bool asks, dark = react == CHARM_NAPPING, grip = free && !s_open && !controls_up;
     muse_care_lowest(&s_care, &asks);
     asks = asks && grip && react == CHARM_CALM;

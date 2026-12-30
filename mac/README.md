@@ -59,7 +59,10 @@ microphone.
 | Do this | For |
 |---|---|
 | Hold Space, or the character | Talking; let go to send |
-| Click the character | The clock, Talk, Speaker and Call, for a few seconds |
+| Click the character | A pat; on its body, a tickle; six quick ones make it dizzy |
+| Press K, or shake the window by its title bar | Shaking the charm |
+| Click the top of the screen | The clock, Talk, Speaker and Call, for a few seconds |
+| Click the pink heart there | Looking after it: Feed, Play and Nap, around its three needs |
 | Hold the green Call button | A live call; End call finishes it |
 | Type in the terminal | Sending a message as text |
 | Esc | Quitting |
@@ -67,6 +70,13 @@ microphone.
 Change your character's look in the Muse app and it changes here too, within
 about half a minute. Muse makes the videos of a new look after its picture, so
 for a minute or two the picture moves by itself.
+
+Food, fun and rest run down over the day. Below a quarter, the charm shows what it
+would like beside its head; click that to open the same page. Nothing bad happens
+if you leave it. A click wakes it from a nap, and so does talking to it.
+
+When Muse can't be reached the screen says "Muse is away": open the Muse app on
+your phone to wake it.
 
 For a [charm on a real board](../esp32/docs/charm-waveshare-175c.md), the Mac also
 makes small copies of the animations and saves them among your own Muse's files
