@@ -14,20 +14,42 @@ See the License for the specific language governing permissions and
 limitations under the License.
 -->
 
-# Muse Gadgets
+# A charm for your own Muse
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/images/muse-gadgets-dark.png">
-    <img src=".github/images/muse-gadgets-light.png" width="900" alt="Muse gadgets: a Waveshare round AMOLED, an M5Stack StickS3, Muse Home Link, a Raspberry Pi and a Seeed reTerminal e-ink display">
-  </picture>
+  <img src=".github/images/charm/charm.webp" width="320" alt="The charm: its character alone, then the clock and controls after a tap, listening, working and answering">
 </p>
 
-> [!NOTE]
-> This fork adds **[a round charm for your own Muse, on your Mac](mac/README.md)**:
-> your Muse's character, moving, that you hold to talk to. Try it without an
-> account with `mac/run.sh --demo`. The rest is
-> [Meta's Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk).
+A round charm that shows your Muse's character, listens while you hold it, and
+answers aloud. It runs in a window on your Mac.
+
+> [!IMPORTANT]
+> **You get your own Muse.** The charm signs in to your Muse account and
+> downloads your character, with its picture and animations, from there. Change
+> its look in the Muse app and the charm changes too. These pictures, and the
+> demo, show Meta's default Muse character instead: no one's own character,
+> account or key is in this repository.
+
+<p align="center">
+  <img src=".github/images/charm/screens.png" width="900" alt="Five screens: home, after a tap, listening, answering, in a call">
+</p>
+
+<p align="center"><sub>
+  The character in these pictures is Jollybot, the SDK's default Muse avatar. Copyright (c) Meta Platforms, Inc. and
+  affiliates; <a href="esp32/avatar">it</a> isn't covered by this repository's Apache License.
+</sub></p>
+
+**[Set it up on your Mac](mac/README.md)**, or try it without an account:
+
+```sh
+git clone https://github.com/EmanuelSoda/muse-gadget-sdk.git
+muse-gadget-sdk/mac/run.sh --demo
+```
+
+This is a community fork of [Meta's Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk),
+not a Meta product. Everything below is the SDK's own guide.
+
+# Muse Gadgets
 
 Muse gadgets are open source devices you build yourself. Program an
 off-the-shelf ESP32 board or set up a Raspberry Pi with our device SDKs, then

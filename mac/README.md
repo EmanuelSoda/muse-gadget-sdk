@@ -1,13 +1,27 @@
 # The charm on a Mac
 
+<p align="center">
+  <img src="../.github/images/charm/charm.webp" width="280" alt="The charm: its character alone, then the clock and controls after a tap, listening, working and answering">
+</p>
+
 A round charm for your own Muse, in a window on your Mac: the
 [M5Stack StopWatch](../esp32/devices/README.md) firmware's charm home, run in the
-simulator. It shows your Muse's own character, moving as in the Muse app. Hold it
-to talk, and the answer is spoken and shown. You can also call your Muse.
+simulator. Hold the character to talk, and the answer is spoken and shown. You
+can also call your Muse.
+
+**It shows your own Muse, not someone else's.** Once connected, it downloads your
+character's picture and animations from your Muse account, and follows the look
+you pick in the Muse app. These pictures, and the demo, show
+Meta's default Muse character instead.
+
+![Five screens: home, after a tap, listening, answering, in a call](../.github/images/charm/screens.png)
+
+<p align="center"><sub>
+  The character in these pictures is Jollybot, the SDK's default Muse avatar. Copyright (c) Meta Platforms, Inc. and
+  affiliates; <a href="../esp32/avatar">it</a> isn't covered by this repository's Apache License.
+</sub></p>
 
 This is a community project on Meta's Muse Gadget SDK, not a Meta product.
-
-<img src="charm-home.png" width="233" alt="The charm's home, with the SDK's pixel character">
 
 ## Try it without an account
 
@@ -19,7 +33,7 @@ git clone https://github.com/EmanuelSoda/muse-gadget-sdk.git
 muse-gadget-sdk/mac/run.sh --demo
 ```
 
-It opens the window with the SDK's pixel character and a pretend answer; nothing
+It opens the window with the SDK's default character and a pretend answer; nothing
 is sent anywhere. `--face picture.png` shows a character of your own: a picture
 with a plain or transparent background works best.
 

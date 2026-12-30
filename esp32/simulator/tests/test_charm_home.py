@@ -78,6 +78,8 @@ def main():
             near(at((233, 130)), FIGURE, "the character's top, at rest")
             at = render(folder, face + ALONE + "tap=233,300\n")
             near(at(TALK), YELLOW, "Talk after a tap")
+        at = render(folder, face + "face=thinking\nadvance=600\n")
+        near(at(CALL), (0, 0, 0), "Call while it works")
         at = render(folder, face + "advance=500\nspeaker=false\n")
         near(at(SPEAKER), RED, "Speaker, muted")
         at = render(folder, face + "face=speaking\ncaption=Rain until four.\n")
